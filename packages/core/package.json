@@ -1,0 +1,35 @@
+{
+  "name": "@xlogger/core",
+  "version": "0.2.1",
+  "description": "Structured logging, buffering and task tracing for Node.js and browsers.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zhouzuchuan/loglens.git",
+    "directory": "packages/core"
+  },
+  "homepage": "https://github.com/zhouzuchuan/loglens#readme",
+  "bugs": "https://github.com/zhouzuchuan/loglens/issues",
+  "keywords": ["logging", "structured-logging", "tracing", "browser", "electron"],
+  "engines": { "node": ">=16" },
+  "publishConfig": { "access": "public", "registry": "https://registry.npmjs.org/" },
+  "type": "commonjs",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./pure": { "types": "./dist/pure.d.ts", "default": "./dist/pure.js" },
+    "./package.json": "./package.json"
+  },
+  "files": ["dist", "pure.js", "pure.d.ts"],
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test test/*.test.cjs",
+    "prepack": "npm run build --silent",
+    "prepublishOnly": "npm run build --silent && npm run typecheck --silent && npm test"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0"
+  }
+}

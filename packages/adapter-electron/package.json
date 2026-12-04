@@ -1,0 +1,38 @@
+{
+  "name": "@xlogger/adapter-electron",
+  "version": "0.2.1",
+  "description": "Electron logging hub with IPC, file rotation and crash task recovery.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zhouzuchuan/loglens.git",
+    "directory": "packages/adapter-electron"
+  },
+  "homepage": "https://github.com/zhouzuchuan/loglens#readme",
+  "bugs": "https://github.com/zhouzuchuan/loglens/issues",
+  "keywords": ["logging", "electron", "ipc", "log-rotation"],
+  "engines": { "node": ">=16" },
+  "publishConfig": { "access": "public", "registry": "https://registry.npmjs.org/" },
+  "type": "commonjs",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./package.json": "./package.json"
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node test/integration.cjs",
+    "test:e2e": "yarn test",
+    "prepack": "npm run build --silent",
+    "prepublishOnly": "npm run build --silent && npm run typecheck --silent && npm test"
+  },
+  "dependencies": {
+    "@xlogger/core": "0.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0"
+  }
+}

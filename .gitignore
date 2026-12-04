@@ -1,0 +1,12 @@
+node_modules/
+dist/
+build/
+*.log
+.DS_Store
+*.tsbuildinfo
+*.tgz
+coverage/
+.tmp*/
+sample-logs/
+.env
+.env.*

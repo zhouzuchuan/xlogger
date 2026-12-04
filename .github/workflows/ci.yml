@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [20, 22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: yarn
+      - run: corepack enable
+      - run: corepack prepare yarn@1.22.22 --activate
+      - run: yarn install --frozen-lockfile
+      - run: yarn run check
+
+  runtime-compatibility:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: ['16.0.0', '16.14.2', 18]
+    steps:
+      - uses: actions/checkout@v4
+      # 先用开发环境安装工具链，再切换到宿主运行时验证发布包。
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: yarn
+      - run: corepack enable
+      - run: corepack prepare yarn@1.22.22 --activate
+      - run: yarn install --frozen-lockfile
+      - run: yarn build
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      # 包验证固定使用兼容 Node 16、pack --json 输出稳定的 npm 8。
+      - run: npm install --global npm@8.19.4
+      - run: node scripts/test-package.cjs
+      - run: node packages/adapter-electron/test/integration.cjs

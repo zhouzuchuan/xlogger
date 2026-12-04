@@ -1,0 +1,26 @@
+{
+  "name": "loglens-workspace",
+  "version": "0.2.1",
+  "private": true,
+  "description": "Loglens 日志 SDK workspace",
+  "license": "MIT",
+  "packageManager": "yarn@1.22.22",
+  "engines": {
+    "node": ">=20"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "clean": "node -e \"for (const pkg of ['core', 'adapter-electron']) require('node:fs').rmSync('packages/' + pkg + '/dist', { recursive: true, force: true })\"",
+    "build": "yarn workspace @xlogger/core build && yarn workspace @xlogger/adapter-electron build",
+    "typecheck": "yarn workspace @xlogger/core build && yarn workspaces run typecheck",
+    "test": "yarn build && yarn workspaces run test",
+    "test:package": "node scripts/test-package.cjs",
+    "check": "yarn typecheck && yarn test && yarn test:package",
+    "pack:dry-run": "yarn build && npm pack --dry-run --workspace @xlogger/core --workspace @xlogger/adapter-electron"
+  },
+  "devDependencies": {
+    "typescript": "^5.4.0"
+  }
+}
