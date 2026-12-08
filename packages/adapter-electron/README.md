@@ -4,7 +4,9 @@ Electron 日志汇聚与落盘适配层。包含主进程 hub、preload / 子进
 
 当前版本为 `0.2.1`，采用 [MIT 许可证](LICENSE)。SDK 运行要求 Node.js 16+；仓库开发及完整回归使用 Node.js 20+。
 
-完整主进程、preload、renderer 和 worker 接线见 [使用指南](https://github.com/zhouzuchuan/loglens/blob/main/docs/usage.md)，下文为本包速查。
+在桌面客户端离线打开 SDK 生成的 `.xlog` 和 `.xlogz` 日志，查看时间轴和调用链。[下载 XLogger Desktop](https://github.com/zhouzuchuan/xlogger/releases) · [XLogger 官方文档](https://github.com/zhouzuchuan/xlogger/blob/main/docs/README.md)
+
+完整主进程、preload、renderer 和 worker 接线见 [使用指南](https://github.com/zhouzuchuan/xlogger/blob/main/docs/usage.md)，下文为本包速查。
 
 ## 主进程
 
@@ -82,4 +84,4 @@ worker 的结构化 data 在主进程重新经过 logger 的序列化、脱敏�
 
 handleRenderProcessGone / writeLastExitState / logLastExitStateOnStart 可由宿主接入异常退出标记。SDK 不自动注册进程信号或 Electron 生命周期回调。
 
-开发和发布文档见 [GitHub 仓库](https://github.com/zhouzuchuan/loglens)。
+开发和发布文档见 [GitHub 仓库](https://github.com/zhouzuchuan/xlogger)。

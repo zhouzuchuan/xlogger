@@ -38,6 +38,39 @@ preload 普通日志和宿主直接转发完整 LogEntry 的入口 ingestExterna
 
 接入教程见 [使用指南](usage.md)；Android 原生与 JS 环境的复用边界见 [Android 与跨平台复用](android.md)。Android 尚未实现，本次仅记录后续路线，不增加预留平台模块。
 
+## 开发与验证
+
+在仓库根目录使用 Node.js 20+ 和 Yarn 1.22.22。
+
+```bash
+corepack enable
+corepack prepare yarn@1.22.22 --activate
+yarn install --frozen-lockfile
+yarn run check
+```
+
+| 命令 | 作用 |
+| --- | --- |
+| `yarn build` | 先构建 core，再构建 Electron 适配层 |
+| `yarn typecheck` | 生成 core 声明，然后检查两个包的类型 |
+| `yarn test` | 构建并运行核心回归和适配层集成测试 |
+| `yarn test:package` | 将 npm 压缩包离线安装到独立项目，验证 CJS、ESM、浏览器入口及类型声明 |
+| `yarn run check` | 执行类型检查、回归测试和打包验证 |
+| `yarn pack:dry-run` | 查看两个 npm 包的发布文件清单 |
+| `yarn clean` | 删除两个包的构建产物 |
+
+集成测试在系统临时目录中模拟 IPC，实际 Electron 窗口联调需在宿主应用中验证。CI 在 Node.js 20、22 和 24 上运行完整检查，并在 Node.js 16.0.0、16.14.2 和 18 上验证 npm 包安装、导入及日志集成。[查看 CI 配置](../.github/workflows/ci.yml)
+
+## 工程结构
+
+| 路径 | 职责 |
+| --- | --- |
+| [packages/core/](../packages/core/) | 日志模型、任务、序列化、格式和缓冲 |
+| [packages/adapter-electron/](../packages/adapter-electron/) | IPC、日志汇聚、文件生命周期和崩溃处理 |
+| [scripts/test-package.cjs](../scripts/test-package.cjs) | 独立验证 npm 包 |
+| [.github/workflows/ci.yml](../.github/workflows/ci.yml) | 构建、测试及包兼容性验证 |
+| [docs/releasing.md](releasing.md) | npm 发布流程 |
+
 ## 本次整理
 
 移除旧查看器、示例日志、信号调试标记、过期手工脚本及旧设计稿，以当前源码为准重写说明。保留并归位现有适配层集成测试。

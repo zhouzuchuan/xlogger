@@ -4,7 +4,9 @@
 
 当前版本为 `0.2.1`，采用 [MIT 许可证](LICENSE)。SDK 运行要求 Node.js 16+；仓库开发及完整回归使用 Node.js 20+。
 
-完整接入步骤见 [使用指南](https://github.com/zhouzuchuan/loglens/blob/main/docs/usage.md)，下文为本包速查。
+在桌面客户端离线打开 SDK 生成的 `.xlog` 和 `.xlogz` 日志，查看时间轴和调用链。[下载 XLogger Desktop](https://github.com/zhouzuchuan/xlogger/releases) · [XLogger 官方文档](https://github.com/zhouzuchuan/xlogger/blob/main/docs/README.md)
+
+完整接入步骤见 [使用指南](https://github.com/zhouzuchuan/xlogger/blob/main/docs/usage.md)，下文为本包速查。
 
 ## Node.js
 
@@ -80,4 +82,4 @@ task.end() // 失败时传入 Error 或 { code, message }
 
 默认序列化限制 5 层深度、50 个条目、2000 字符和 12 行 Error 堆栈；普通 msg 不做该字符串截断。脱敏策略需由宿主通过钩子实现。
 
-开发和发布文档见 [GitHub 仓库](https://github.com/zhouzuchuan/loglens)。
+开发和发布文档见 [GitHub 仓库](https://github.com/zhouzuchuan/xlogger)。
