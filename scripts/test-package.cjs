@@ -56,8 +56,12 @@ const { createElectronLoggerHub, formatLocalDate, XLOG_COMPRESSED_EXT } = requir
 const entries = []
 core.createLogger({ module: 'NODE' }, entry => entries.push(entry)).info('installed')
 assert.equal(entries[0].msg, 'installed')
+assert.equal(entries[0].schemaVersion, 2)
 assert.equal(typeof pure.createBrowserLogger, 'function')
-assert.equal(typeof pure.createTaskManager, 'function')
+assert.equal(typeof pure.createTraceId, 'function')
+assert.equal(typeof core.createTraceId, 'function')
+assert.equal(pure.createTaskManager, undefined)
+assert.match(core.createTraceId(), /^[0-9a-f]{32}$/)
 assert.equal(core.XLOG_COMPRESSED_EXT, '.xlogz')
 assert.equal(pure.XLOG_COMPRESSED_EXT, '.xlogz')
 assert.equal(XLOG_COMPRESSED_EXT, '.xlogz')
@@ -68,7 +72,11 @@ hub.shutdownSync()
 const writtenPath = path.join(logDirectory, formatLocalDate() + '.xlog')
 const written = fs.readFileSync(writtenPath)
 assert.equal(written[0], 0x7b)
-assert.equal(JSON.parse(written.toString('utf8')).msg, 'written')
+const packed = JSON.parse(written.toString('utf8'))
+assert.equal(packed.msg, 'written')
+assert.equal(packed.v, 2)
+assert.equal(packed.m, 'INSTALLED')
+assert.equal(packed.module, undefined)
 assert.equal(fs.existsSync(path.join(logDirectory, formatLocalDate() + '.xlogz')), false)
 assert.equal(fs.existsSync(writtenPath + '.gz'), false)
 `)
@@ -106,17 +114,28 @@ assert.equal(ADAPTER_XLOGZ, '.xlogz')
   const browserEntries = []
   browser.createBrowserLogger({ module: 'WEB' }, entry => browserEntries.push(entry)).info('browser-safe')
   assert.equal(browserEntries[0].msg, 'browser-safe')
-  assert.equal(typeof browser.createTaskManager, 'function')
+  assert.equal(browserEntries[0].schemaVersion, 2)
+  assert.equal(typeof browser.createTraceId, 'function')
+  assert.equal(browser.createTaskManager, undefined)
 
   const types = `
-import { createLogger, type LogEntry, XLOG_COMPRESSED_EXT } from '@xlogger/core'
-import { createBrowserLogger, createTaskManager } from '@xlogger/core/pure'
+import { createLogger, createTraceId, type LogEntry, type ParsedLogEntry, XLOG_COMPRESSED_EXT } from '@xlogger/core'
+import { createBrowserLogger, parseLineWithMeta } from '@xlogger/core/pure'
 import { createElectronLoggerHub, type ParseLogFileNameOptions } from '@xlogger/adapter-electron'
 const sink = (entry: LogEntry) => { console.log(entry.msg) }
-createLogger({ module: 'NODE' }, sink).info('text', { nested: { id: 1 } })
-createBrowserLogger({ module: 'WEB' }, sink, { taskManager: createTaskManager() }).info('event', 'text')
+createLogger({ module: 'NODE' }, sink).withTrace((traceId: string) => {
+  sink({ schemaVersion: 2, ts: 1, level: 'I', module: 'NODE', msg: traceId })
+})
+createLogger({ module: 'NODE' }, sink).withTraceId(createTraceId(), () => {
+  createLogger({ module: 'NODE' }, sink).info('text', { nested: { id: 1 } })
+})
+const browser = createBrowserLogger({ module: 'WEB' }, sink)
+browser.withTrace((traceId: string) => { browser.info('event', 'text', { ok: true }, traceId) })
+const parsed: ParsedLogEntry | null = parseLineWithMeta('{"v":1,"t":1,"l":"I","m":"M","msg":"x","sid":"s"}')?.entry ?? null
+if (parsed) console.log(parsed.schemaVersion, parsed.spanId)
 const naming: ParseLogFileNameOptions = { filePrefix: '', fileExtension: '.xlog', compressedExtension: XLOG_COMPRESSED_EXT }
 createElectronLoggerHub({ logDirectory: './logs', ...naming }).getModuleLogger('UI').info('text')
+createElectronLoggerHub({ logDirectory: './logs' }).shutdownSync()
 `
   for (const extension of ['cts', 'mts']) {
     fs.writeFileSync(path.join(consumer, `consumer.${extension}`), types)
@@ -130,8 +149,9 @@ createElectronLoggerHub({ logDirectory: './logs', ...naming }).getModuleLogger('
     'consumer.ts'], { cwd: consumer, stdio: 'inherit' })
 
   fs.writeFileSync(path.join(consumer, 'browser.ts'), `
-import { createBrowserLogger, createTaskManager } from '@xlogger/core/pure'
-createBrowserLogger({ module: 'WEB' }, entry => console.log(entry.msg), { taskManager: createTaskManager() })
+import { createBrowserLogger, createTraceId } from '@xlogger/core/pure'
+const browser = createBrowserLogger({ module: 'WEB' }, entry => console.log(entry.msg, createTraceId()))
+browser.info('event', 'text')
 `)
   fs.writeFileSync(path.join(consumer, 'tsconfig.json'), JSON.stringify({
     compilerOptions: { strict: true, noEmit: true, target: 'ES2020', module: 'NodeNext', moduleResolution: 'NodeNext', lib: ['ES2020', 'DOM'], types: [] },

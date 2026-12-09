@@ -1,6 +1,6 @@
 # XLogger
 
-XLogger 是面向 JavaScript 和 TypeScript 应用的结构化日志 SDK，配套离线桌面查看器。SDK 记录应用事件、任务耗时和调用链。XLogger Desktop 可以导入 `.xlog`、`.xlogz` 和崩溃转储，在本地查看时间轴和日志上下文。
+XLogger 是面向 JavaScript 和 TypeScript 应用的结构化日志 SDK，配套离线桌面查看器。SDK 记录应用事件，并用一条 `traceId` 把同一次操作串起来。XLogger Desktop 可以导入 `.xlog`、`.xlogz` 和崩溃转储，在本地查看时间轴和日志上下文。
 
 ## 下载桌面客户端
 
@@ -37,9 +37,9 @@ logger.info('app.start', '应用启动', { version: '1.0.0' })
 
 | 接入环境 | 入口 | 用途 |
 | --- | --- | --- |
-| Node.js | `@xlogger/core` | 结构化记录、任务耗时和自动调用链 |
-| 浏览器 | `@xlogger/core/pure` | 格式化、解析和显式调用链上下文 |
-| Electron | `@xlogger/adapter-electron` | 主进程汇聚、跨进程日志和文件归档 |
+| Node.js | `@xlogger/core` | 结构化记录，以及用 AsyncLocalStorage 自动带上 `traceId` |
+| 浏览器 | `@xlogger/core/pure` | 格式化、按 v1 / v2 解析，以及显式传入 `traceId` |
+| Electron | `@xlogger/adapter-electron` | 主进程汇聚、跨进程 `traceId` 和文件归档 |
 
 ## 文档
 

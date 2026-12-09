@@ -1,48 +1,50 @@
 /**
- * 浏览器 logger。上下文显式传递，LogEntry 字段与 Node 版一致。
+ * 浏览器 logger。没有异步上下文，traceId 由参数显式传入。
  */
-import { BrowserLogger, CreateLoggerOptions, LogEntry, LogLevel, LogSDKOptions, CURRENT_SCHEMA_VERSION, TaskPhase } from './types'
-import { TraceContext, createContextWithTraceId } from './browserContext'
-import { runBrowserTask } from './browserTaskLifecycle'
+import { BrowserLogger, CreateLoggerOptions, LogEntry, LogLevel, LogSDKOptions, CURRENT_SCHEMA_VERSION } from './types'
+import { createTraceId } from './idGen'
 import { normalizeLogData } from './sanitizeArg'
-import { getDefaultTaskManager, TaskManager } from './taskRegistry'
 
 export type EmitSink = (entry: LogEntry) => void
 
-export interface BrowserLoggerSdkOptions extends LogSDKOptions {
-  taskManager?: TaskManager
+export type BrowserLoggerSdkOptions = LogSDKOptions
+
+function isData(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
-/** 第 2 个参数是 string 时按 (event, msg, data?, ctx?)，空 event 不写入；否则按 (msg, data?, ctx?)。 */
+/**
+ * 第 2 个参数是 string 时按 (event, msg, data?, traceId?)，空 event 不写入；
+ * 否则按 (msg, data?, traceId?)。traceId 不能占 data 的位置，没有 data 时传 undefined。
+ */
 function parseBrowserCall(
   first: string,
   second?: string | Record<string, unknown>,
-  third?: Record<string, unknown> | TraceContext,
-  fourth?: TraceContext
-): { event?: string; msg: string; data?: Record<string, unknown>; ctx?: TraceContext } {
+  third?: Record<string, unknown> | string,
+  fourth?: string
+): { event?: string; msg: string; data?: Record<string, unknown>; traceId?: string } {
   if (typeof second === 'string') {
-    return { event: first === '' ? undefined : first, msg: second, data: third as Record<string, unknown> | undefined, ctx: fourth }
+    return {
+      event: first === '' ? undefined : first,
+      msg: second,
+      data: isData(third) ? third : undefined,
+      traceId: typeof third === 'string' ? third : typeof fourth === 'string' ? fourth : undefined,
+    }
   }
-  return { msg: first, data: second, ctx: third as TraceContext | undefined }
+  return {
+    msg: first,
+    data: isData(second) ? second : undefined,
+    traceId: typeof third === 'string' ? third : undefined,
+  }
 }
 
 export function createBrowserLogger(options: CreateLoggerOptions, emitSink: EmitSink, sdkOptions?: BrowserLoggerSdkOptions): BrowserLogger {
-  const { module, owner, scope } = options
+  const { module, scope } = options
   const formatValue = sdkOptions?.formatValue
   const sanitize = sdkOptions?.sanitize
   const onEmit = sdkOptions?.onEmit
-  const taskManager = sdkOptions?.taskManager ?? getDefaultTaskManager()
 
-  function emit(
-    level: LogLevel,
-    event: string | undefined,
-    msg: string,
-    ctx: TraceContext | undefined,
-    data?: Record<string, unknown>,
-    durationMs?: number,
-    taskPhase?: TaskPhase,
-    ownerOverride?: number
-  ) {
+  function emit(level: LogLevel, event: string | undefined, msg: string, data?: Record<string, unknown>, traceId?: string) {
     const normalized = normalizeLogData(data, { formatValue })
     let entry: LogEntry = {
       schemaVersion: CURRENT_SCHEMA_VERSION,
@@ -50,17 +52,11 @@ export function createBrowserLogger(options: CreateLoggerOptions, emitSink: Emit
       level,
       module,
       msg,
-      traceId: ctx?.traceId,
-      spanId: ctx?.spanId,
-      parentSpanId: ctx?.parentSpanId,
     }
     if (event) entry.event = event
     if (scope) entry.scope = scope
-    const entryOwner = ownerOverride !== undefined ? ownerOverride : owner
-    if (entryOwner !== undefined) entry.owner = entryOwner
+    if (traceId !== undefined) entry.traceId = traceId
     if (normalized !== undefined) entry.data = normalized
-    if (typeof durationMs === 'number') entry.durationMs = durationMs
-    if (taskPhase !== undefined) entry.taskPhase = taskPhase
     if (sanitize) entry = sanitize(entry)
     if (onEmit) {
       try {
@@ -76,28 +72,28 @@ export function createBrowserLogger(options: CreateLoggerOptions, emitSink: Emit
     level: LogLevel,
     first: string,
     second?: string | Record<string, unknown>,
-    third?: Record<string, unknown> | TraceContext,
-    fourth?: TraceContext
+    third?: Record<string, unknown> | string,
+    fourth?: string
   ) {
     const parsed = parseBrowserCall(first, second, third, fourth)
-    emit(level, parsed.event, parsed.msg, parsed.ctx, parsed.data)
+    emit(level, parsed.event, parsed.msg, parsed.data, parsed.traceId)
   }
 
-  function info(msg: string, data?: Record<string, unknown>, ctx?: TraceContext): void
-  function info(event: string, msg: string, data?: Record<string, unknown>, ctx?: TraceContext): void
-  function info(first: string, second?: string | Record<string, unknown>, third?: Record<string, unknown> | TraceContext, fourth?: TraceContext): void {
+  function info(msg: string, data?: Record<string, unknown>, traceId?: string): void
+  function info(event: string, msg: string, data?: Record<string, unknown>, traceId?: string): void
+  function info(first: string, second?: string | Record<string, unknown>, third?: Record<string, unknown> | string, fourth?: string): void {
     write('I', first, second, third, fourth)
   }
 
-  function warn(msg: string, data?: Record<string, unknown>, ctx?: TraceContext): void
-  function warn(event: string, msg: string, data?: Record<string, unknown>, ctx?: TraceContext): void
-  function warn(first: string, second?: string | Record<string, unknown>, third?: Record<string, unknown> | TraceContext, fourth?: TraceContext): void {
+  function warn(msg: string, data?: Record<string, unknown>, traceId?: string): void
+  function warn(event: string, msg: string, data?: Record<string, unknown>, traceId?: string): void
+  function warn(first: string, second?: string | Record<string, unknown>, third?: Record<string, unknown> | string, fourth?: string): void {
     write('W', first, second, third, fourth)
   }
 
-  function error(msg: string, data?: Record<string, unknown>, ctx?: TraceContext): void
-  function error(event: string, msg: string, data?: Record<string, unknown>, ctx?: TraceContext): void
-  function error(first: string, second?: string | Record<string, unknown>, third?: Record<string, unknown> | TraceContext, fourth?: TraceContext): void {
+  function error(msg: string, data?: Record<string, unknown>, traceId?: string): void
+  function error(event: string, msg: string, data?: Record<string, unknown>, traceId?: string): void
+  function error(first: string, second?: string | Record<string, unknown>, third?: Record<string, unknown> | string, fourth?: string): void {
     write('E', first, second, third, fourth)
   }
 
@@ -105,25 +101,11 @@ export function createBrowserLogger(options: CreateLoggerOptions, emitSink: Emit
     info,
     warn,
     error,
-    task(key, fn, parentContext) {
-      return runBrowserTask(key, fn, (level, event, msg, ctx, data, durationMs, taskPhase, taskOwner) => {
-        emit(level, event, msg, ctx, data, durationMs, taskPhase, taskOwner)
-      }, parentContext, { owner, module, taskManager })
-    },
-    startTask(key, taskOptions) {
-      return taskManager.startManualTask(key, {
-        id: taskOptions?.id,
-        owner: taskOptions?.owner ?? owner,
-        tag: taskOptions?.tag,
-        startedAt: taskOptions?.startedAt,
-        scope: taskOptions?.scope ?? scope ?? module,
-        emit: (level, event, msg, data, durationMs, taskPhase, meta) => {
-          emit(level, event, msg, meta?.trace, data, durationMs, taskPhase, meta && 'owner' in meta ? meta.owner : undefined)
-        },
-      })
+    withTrace(fn) {
+      return fn(createTraceId())
     },
     withTraceId(traceId, fn) {
-      return fn(createContextWithTraceId(traceId))
+      return fn(traceId)
     },
   }
 }

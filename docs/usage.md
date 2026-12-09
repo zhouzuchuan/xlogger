@@ -1,6 +1,6 @@
 # XLogger SDK 集成与使用指南
 
-本文按 `0.2.1` 的 API 说明实际行为。npm 安装命令见下文；本地开发先在仓库根执行 `yarn install --frozen-lockfile && yarn build`。
+本文按 `1.0.0-beta.1` 的 API 说明实际行为。npm 安装命令见下文；本地开发先在仓库根执行 `yarn install --frozen-lockfile && yarn build`。
 
 包名为 `@xlogger/core`、`@xlogger/adapter-electron`。SDK 运行要求 Node.js 16+，仓库开发及完整回归使用 Node.js 20+；浏览器入口不要求 Node.js。TypeScript 示例中的顶层 await 需要宿主项目启用相应 ESM 配置；包本身输出 CommonJS，也支持 Node.js ESM 具名导入。
 
@@ -9,7 +9,7 @@
 1. [安装与入口](#安装与入口)
 2. [Node.js 接入](#nodejs-接入)
 3. [日志调用与数据](#日志调用与数据)
-4. [任务和调用链](#任务和调用链)
+4. [traceId](#traceid)
 5. [浏览器接入](#浏览器接入)
 6. [Electron 主进程](#electron-主进程)
 7. [Electron preload 与 renderer](#electron-preload-与-renderer)
@@ -30,7 +30,7 @@ Android 接入边界单独见 [Android 与跨平台复用](android.md)。发布�
 | 浏览器 | `npm install @xlogger/core` | `@xlogger/core/pure` | 由传入的 sink 决定 |
 | Electron | `npm install @xlogger/adapter-electron` | `@xlogger/adapter-electron` | 主进程 hub 的 logDirectory |
 
-adapter 会自动安装匹配版本的 core。业务代码如果也直接导入 core，建议显式将它列入自身 dependencies。
+adapter 会自动安装匹配版本的 core。业务代码如果也直接导入 core，建议显式将它列入自身 dependencies，并与 adapter 使用同一版本。
 
 浏览器入口是给打包器使用的 CommonJS 模块，不是可以直接放入 HTML script 标签的独立脚本。Node.js 入口会加载 `node:async_hooks`；浏览器代码不能从包主入口导入来代替 pure。
 
@@ -50,39 +50,31 @@ logger.info('应用启动')
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { appendFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createLogBuffer, createLogger, createTaskManager } from '@xlogger/core'
+import { createLogBuffer, createLogger } from '@xlogger/core'
 
 const directory = join(process.cwd(), 'logs')
 mkdirSync(directory, { recursive: true })
-const filename = join(directory, 'app.log')
+const filename = join(directory, 'app.xlog')
 
 const buffer = createLogBuffer({
   sink: lines => appendFile(filename, lines.join('\n') + '\n', 'utf8'),
   syncSink: lines => appendFileSync(filename, lines.join('\n') + '\n', 'utf8'),
   format: 'ndjson',
-  shortKeys: false,
   thresholdLimit: 20,
   thresholdDelayMs: 5000,
 })
-const taskManager = createTaskManager()
-const logger = createLogger(
-  { module: 'NET', scope: 'api' },
-  entry => buffer.push(entry),
-  { taskManager },
-)
+const logger = createLogger({ module: 'NET', scope: 'api' }, entry => buffer.push(entry))
 
 logger.info('开始请求', { url: '/users', attempt: 1 })
-await logger.task('loadUsers', async mark => {
-  mark('请求已发送')
-  await Promise.resolve()
-  logger.info('收到响应', { count: 2 })
+logger.withTrace(traceId => {
+  logger.info('request.sent', '请求已发送', { traceId })
 })
 await buffer.flush()
 ```
 
 这个例子使用固定文件，不包含按日分片或清理；需要这些能力时，也可以在 Node.js 中使用 adapter 包的 `createFileSink`，它本身不依赖 Electron。
 
-core 的三个对象各管一件事：logger 生成 LogEntry，buffer 管缓冲和编码，TaskManager 管任务状态。`createLogger` 的 sink 签名是 `(entry: LogEntry) => void`。不要把异步写盘直接当作 logger sink 并期待 logger 自动等待它，应使用 buffer 或宿主自己的写入队列。
+logger 生成 `LogEntry`，buffer 管缓冲和编码。`createLogger` 的 sink 签名是 `(entry: LogEntry) => void`。不要把异步写盘直接当作 logger sink 并期待 logger 自动等待它，应使用 buffer 或宿主自己的写入队列。缺省落盘是 NDJSON 短键；要长键时传 `shortKeys: false`。
 
 ## 日志调用与数据
 
@@ -110,132 +102,80 @@ logger.info(event, msg, data?)
 
 普通文本的 event 缺省；不需要人为填 `window.log` 等占位事件名。传入空 event 字符串时同样不写入 event。
 
-### module、scope、owner
+### module 与 scope
 
 | 字段 | 含义 | 例子 |
 | --- | --- | --- |
 | module | 业务模块，自由命名 | NET、UI、DOWNLOAD、PAYMENT |
 | scope | 模块内的子来源，可选 | api、main_view、downloadWorker |
-| event | 稳定业务事件或任务名，可选 | app.start、request.failed、loadUsers |
-| owner | 数值来源标识，当前主要用于 Electron webContents.id | 42 |
+| event | 稳定业务事件名，可选 | app.start、request.failed |
+| traceId | 一次操作的关联 id，可选 | 32 位十六进制，或宿主传入的 dumpId |
 
-module 和 scope 由创建 logger 时绑定，不必每条重复传。模块名没有固定白名单。event 建议表达事件类型，动态业务标识放 data；任务名按传入的 key 保留。
+module 和 scope 由创建 logger 时绑定，不必每条重复传。模块名没有固定白名单。`CreateLoggerOptions` 是 `{ module, scope? }`。
 
-## 任务和调用链
+## traceId
 
-### 自动闭包任务
-
-```ts
-const result = await logger.task('syncUsers', async mark => {
-  mark('读取缓存', { count: 10 })
-  const users = await Promise.resolve([{ id: 1 }])
-  mark('请求结束', { count: users.length })
-  return users
-}, { id: 'sync-request-42' })
-```
-
-task 返回回调结果。回调抛错时记录失败，并继续向调用者抛出同一个异常，业务仍需要处理它。正常短任务在结束时输出一条任务记录，包含 durationMs、taskPhase 和 data.marks；不会为了任务开始、每个 mark 各写一条日志。回调中主动调用 logger.info 的普通日志仍单独写入。
-
-每个 mark 的 offsetMs 是相对任务开始的毫秒数，不是相对上一个 mark。mark 附带的数据位于该 mark 的 data。
-
-Node.js 中嵌套任务自动继承 trace，并建立父子 span：
+一条链路只有一个 `traceId`。Node 用 AsyncLocalStorage 传递，嵌套的 `info` / `warn` / `error` 自动带上当前 id。
 
 ```ts
-await logger.task('outer', async mark => {
-  mark('准备子任务')
-  await logger.task('inner', async () => {
-    await Promise.resolve()
-    logger.info('子任务内部日志')
-  })
+const result = await logger.withTrace(async traceId => {
+  logger.info('request.start', '开始处理', { traceId })
+  await Promise.resolve()
+  logger.info('request.done', '处理完成')
+  return traceId
 })
 ```
 
-同一调用链共享 traceId；每个任务有自己的 spanId；子任务的 parentSpanId 指向父任务。Node.js 不同并发异步链通过 AsyncLocalStorage 隔离。
-
-需要关联外部 requestId 时：
+`withTrace` 总是生成新的 `traceId`，不沿用外层。`withTraceId` 使用调用方给出的 id，同样不沿用外层，适合 IPC 对端和崩溃 dump：
 
 ```ts
-await logger.withTraceId('request-42', () =>
-  logger.task('handleRequest', async () => { logger.info('处理中') }),
-)
+logger.withTraceId(dumpId, () => {
+  logger.error('crash.detected', '渲染进程崩溃', { dumpId })
+})
 ```
 
-withTraceId 建立一条新链，不继承外层 trace。自动生成的短 ID 是日志关联标识，不作为安全令牌或全局业务主键。
+内层 `withTraceId` 结束后，外层 `withTrace` 的 id 会恢复。不在任何链路里时，普通日志不写 `traceId`。
 
-### 手动任务
+`createTraceId()` 优先调用 `globalThis.crypto.randomUUID`，去掉连字符后得到 32 位十六进制。没有该 API 时用 `getRandomValues`，再不行则用时间戳加多段随机串。它不引用 Node 的 crypto 模块，浏览器和 `/pure` 可以一起用。这个 id 只用于日志关联，不是安全令牌。
 
-操作开始和结束分布在不同回调中时：
-
-```ts
-const task = logger.startTask('download', { id: 'file-42', tag: 'attachment' })
-task.mark('收到响应', { status: 200 })
-task.mark('写入完成', { bytes: 1024 })
-task.end()
-// 失败分支改为 task.end(new Error('连接中断'))
-```
-
-`end()`、`end(null)` 表示成功，`end(Error)` 或 `end({ code, message })` 表示失败。重复 end 不会重复输出同一个完成结果。手动任务不自动建立后续普通日志的异步上下文；需关联时由宿主显式使用 withTraceId 或任务回调。
-
-`startTask` 可传 id、owner、tag、startedAt、scope。手动任务的重入判定按 owner + scope + id，scope 缺省使用 logger.scope，再退回 module。自动 Node task 的重入按 owner + module + id；不传 id 时不进行业务 ID 重入检测。Node 手动句柄的 taskId 是 SDK 内部任务 ID，不应当作传入的业务 id。
-
-### 任务管理器和阶段
-
-| taskPhase | 触发条件 |
-| --- | --- |
-| end / failed | 正常完成或失败 |
-| stillRunning | 超过看门狗等待时间，补记仍在执行，不终止任务 |
-| progress | mark 数达到阈值，先输出这一段并清空该段 marks |
-| incomplete | 退出补记、重复业务 ID 或容量溢出导致的强制补记 |
-| endAfterFlush / failedAfterFlush | 被标记 incomplete 后，原操作又实际完成或失败 |
-
-event 始终是原任务 key，不添加 `.end` 等后缀。消费者应该读取 taskPhase 判断状态。
-
-```ts
-import { createTaskManager } from '@xlogger/core'
-
-const manager = createTaskManager({ maxTasks: 2000, watchMs: 10000, maxMarks: 50 })
-// 创建 logger 时通过第三个参数 { taskManager: manager } 注入。
-manager.getActiveTaskCount()
-manager.flushActiveTasks('窗口关闭', { owner: 42, level: 'error' })
-```
-
-maxTasks 超限时补记最早的任务；watchMs 到期只补记一次 stillRunning；maxMarks 达到阈值时输出 progress。被补记不等于实际业务已被取消，SDK 不取消 Promise 或网络请求。独立应用实例应各自使用自己的 manager。未注入时 core logger 使用进程内默认 manager；Electron hub 默认每个 hub 自建 manager。
+带 `traceId` 的记录不参与相邻合并。
 
 ## 浏览器接入
 
 ```ts
-import { createBrowserLogger, createTaskManager, formatLine } from '@xlogger/core/pure'
+import { createBrowserLogger, createTraceId, formatLine } from '@xlogger/core/pure'
 
 const logger = createBrowserLogger(
   { module: 'WEB', scope: 'page' },
   entry => console.log(formatLine(entry)),
-  { taskManager: createTaskManager() },
 )
 
-await logger.task('loadPage', async (mark, context) => {
-  mark('开始渲染')
-  logger.info('页面已就绪', { route: '/home' }, context)
-  await logger.task('loadPanel', async (_mark, childContext) => {
-    logger.warn('使用缓存', undefined, childContext)
-  }, context)
+logger.withTrace(traceId => {
+  logger.info('页面已就绪', { route: '/home' }, traceId)
+  logger.info('request.sent', '请求已发送', { attempt: 1 }, traceId)
+})
+
+logger.withTraceId('web-request-42', traceId => {
+  logger.warn('使用缓存', undefined, traceId)
 })
 ```
 
-浏览器没有 Node AsyncLocalStorage，必须显式传 context：普通文本形式放第三个参数，结构化事件形式放第四个参数。嵌套 task 的 parentContext 是第三个参数。
+浏览器没有 AsyncLocalStorage。`withTrace` / `withTraceId` 只把 id 交给回调；回调里的 `info` / `warn` / `error` 需要显式传入该 id。没有 data 时，traceId 前面要传 `undefined`，否则字符串会被当成 event 或 msg。
+
+重载是：
 
 ```ts
-logger.withTraceId('web-request-42', context => {
-  logger.info('request.sent', '请求已发送', { attempt: 1 }, context)
-})
+logger.info(msg, data?, traceId?)
+logger.info(event, msg, data?, traceId?)
 ```
 
-pure 也导出 createLogBuffer，可用于浏览器侧缓冲。浏览器本身没有 SDK 自动文件写入、自动上传、离线重传或页面关闭时的可靠投递；这些由宿主 sink 和生命周期策略决定。sink 负责网络发送时，应自行处理重试、限流和传输失败。
+pure 也导出 `createLogBuffer`、`parseLineWithMeta` 和 `createTraceId`。浏览器本身没有 SDK 自动文件写入、自动上传、离线重传或页面关闭时的可靠投递；这些由宿主 sink 和生命周期策略决定。
 
 ## Electron 主进程
 
 ### 创建共享 hub
 
-一个应用的主进程通常创建一个 hub，让不同模块、窗口和 worker 共用文件和任务表：
+一个应用的主进程通常创建一个 hub，让不同模块、窗口和 worker 共用同一份文件：
 
 ```ts
 import { app, ipcMain } from 'electron'
@@ -245,7 +185,6 @@ await app.whenReady()
 const hub = createElectronLoggerHub({
   logDirectory: app.getPath('logs'),
   format: 'ndjson',
-  shortKeys: true,
   console: !app.isPackaged,
   enabled: true,
   realtime: false,
@@ -259,7 +198,7 @@ await hub.runMaintenance({ retentionDays: 14, compressOld: true })
 // 应在创建会发送日志的窗口之前完成 attachIpc。
 ```
 
-getModuleLogger(module, scope?) 按 module + scope 缓存实例。要绑定固定 owner 时使用 `hub.createLogger({ module: 'UI', scope: 'window', owner: 42 })`。只需单个模块时也有 createElectronLogger 快捷入口；多模块和跨进程接入优先使用 hub。
+不传 `shortKeys` 时与 core 一样默认短键。`getModuleLogger(module, scope?)` 按 module + scope 缓存实例。只需单个模块时也有 `createElectronLogger` 快捷入口；多模块和跨进程接入优先使用 hub。
 
 同一 ipcMain 应由宿主协调安装一组接收器，避免反复 attach 导致重复日志或 handler 冲突。attachIpc 和 attachWorker 返回的函数用于解绑。
 
@@ -275,12 +214,11 @@ hub.getRealtime()
 hub.getMinLevel()
 ```
 
-setEnabled / setRealtime 不传参数表示切换。实时模式关闭缓冲合并，会增加磁盘 IO；preload 任务也会退化为逐条输出。
+setEnabled / setRealtime 不传参数表示切换。实时模式关闭缓冲合并，会增加磁盘 IO。
 
 SDK 不读写宿主设置文件。如果宿主已有 setting store，直接在初始化时读取，在回调中写回：
 
 ```ts
-// 创建 hub 时加入，settings 是宿主自己的配置对象。
 const options = {
   enabled: settings.logEnabled ?? true,
   realtime: settings.logRealtime ?? false,
@@ -311,50 +249,25 @@ contextBridge.exposeInMainWorld('appLog', {
   info: logger.info,
   warn: logger.warn,
   error: logger.error,
+  withTrace: logger.withTrace,
+  withTraceId: logger.withTraceId,
 })
 ```
 
 页面仅拿到指定日志函数，不拿到 ipcRenderer：
 
 ```ts
-// renderer/global.d.ts；仅类型导入，不会把 adapter 运行时代码打进页面。
-import type { PreloadLogger } from '@xlogger/adapter-electron'
-
-declare global {
-  interface Window {
-    appLog: Pick<PreloadLogger, 'info' | 'warn' | 'error'>
-  }
-}
-export {}
-```
-
-```ts
 // renderer 页面
 window.appLog.info('页面加载完成', { route: '/home' })
-window.appLog.error('view.loadFailed', '页面加载失败', { code: 'LOAD_FAILED' })
+window.appLog.withTrace(traceId => {
+  window.appLog.info('view.ready', '视图就绪', { route: '/home' }, traceId)
+})
+window.appLog.withTraceId(requestId, traceId => {
+  window.appLog.error('view.loadFailed', '页面加载失败', { code: 'LOAD_FAILED' }, traceId)
+})
 ```
 
-未显式配置 owner 时，主进程用发送者 webContents.id 绑定来源。
-
-### preload 任务与控制
-
-在 preload 内部可使用同样的任务接口：
-
-```ts
-await logger.task('prepareView', async mark => {
-  mark('读取配置')
-  await Promise.resolve()
-  mark('准备完成')
-}, { id: 'prepare-42' })
-
-const task = logger.startTask('externalOperation', { id: 'operation-42' })
-task.mark('收到回调')
-task.end()
-```
-
-常规模式使用 sendSync 向主进程登记任务，marks / end 经 IPC 汇总。实时模式、缺少 sendSync 或登记失败时，会退化为普通开始 / mark / 结束日志；这些降级记录不具备完整的聚合 taskPhase、durationMs 和 marks 数组。preload 句柄的 taskId 是业务 id，和 core 手动句柄的内部 taskId 含义不同。
-
-页面要驱动跨回调任务时，由宿主封装明确的开始、标记、结束方法及权限；上面的最小桥接只开放普通日志，未开放 task 或控制接口。
+preload 的重载与浏览器相同：`info(msg, data?, traceId?)` 和 `info(event, msg, data?, traceId?)`。主进程收到 `logger:log` 后把 `traceId` 写入 v2 `LogEntry`，不再写入 webContents id。
 
 ```ts
 import { createPreloadLogControls } from '@xlogger/adapter-electron'
@@ -366,6 +279,8 @@ controls.flush(true)
 ```
 
 开关控制要求 sendSync；异步 flush 控制通过发送消息触发，没有“主进程已经写盘完成”的 Promise 确认。
+
+旧的 `createRendererLogger` 仍可用。它在渲染进程用 core logger 组装记录，经 `logger:emit` 发给主进程。这条路径能使用 Node 的 `withTrace` / `withTraceId`。新代码优先用 `createPreloadLogger`。
 
 ### 跨进程 data 的要求
 
@@ -401,10 +316,15 @@ const logger = createWorkerLogger(
   { module: 'DOWNLOAD', scope: 'worker' },
 )
 logger.info('下载已开始', { id: 'file-42' })
-logger.error('download.failed', '下载失败', { code: 'TIMEOUT' })
+logger.withTrace(traceId => {
+  logger.info('download.start', '开始下载', { id: 'file-42' }, traceId)
+})
+logger.withTraceId('file-42', traceId => {
+  logger.error('download.failed', '下载失败', { code: 'TIMEOUT' }, traceId)
+})
 ```
 
-worker logger 目前只有 info / warn / error，没有 task、startTask 或自动跨进程 trace 传播。它将结构化数据交给主进程 logger 处理，但发送前仍须符合 process.send 或 utilityProcess 的序列化要求。无父进程或发送函数同步抛错时日志会被丢弃，不应把该通道当作有确认的可靠消息队列。
+worker 把 `traceId` 放进消息，主进程用 `withTraceId` 写入同一条链路。发送前仍须符合 process.send 或 utilityProcess 的序列化要求。无父进程或发送函数同步抛错时日志会被丢弃，不应把该通道当作有确认的可靠消息队列。
 
 ## 配置参考
 
@@ -421,7 +341,7 @@ worker logger 目前只有 info / warn / error，没有 task、startTask 或自�
 | realtime | false | 每条同步写入，不缓冲合并 |
 | minLevel | I | 最低级别，I / W / E |
 | format | ndjson | ndjson / hybrid |
-| shortKeys | false | 使用缩写字段 |
+| shortKeys | true | v2 短键；显式 false 输出长键 |
 | console | false | 按级别额外输出控制台 |
 | buffer.maxCount | 20 | 队列项数超过该值时尝试写出 |
 | buffer.flushIntervalMs | 5000 | 静默间隔与异步失败重试间隔，毫秒 |
@@ -431,13 +351,12 @@ worker logger 目前只有 info / warn / error，没有 task、startTask 或自�
 | onEmit | 无 | 写入 buffer 前监听 |
 | onEnabledChange | 无 | enabled 变更通知 |
 | onRealtimeChange | 无 | realtime 变更通知 |
-| taskManager | hub 自建 | 注入独立任务表 |
 
 flushIntervalMs 是静默间隔，不是固定每 N 毫秒刷盘的调度器；持续输入时也会由条数或长度阈值触发。相邻重复项合并后只占一个队列项，因此该设置不是原始日志条数硬上限。
 
 ### core 对应配置
 
-core logger 创建时的 options 是 `{ module, scope?, owner? }`，第三个 sdkOptions 是 `{ formatValue?, sanitize?, onEmit?, taskManager? }`。core logger 没有 minLevel、format、console 等选项；这些应配置在 buffer 或 sink。
+core logger 创建时的 options 是 `{ module, scope? }`，第三个 sdkOptions 是 `{ formatValue?, sanitize?, onEmit? }`。core logger 没有 minLevel、format、console 等选项；这些应配置在 buffer 或 sink。
 
 | core BufferOptions | 对应 hub 配置 |
 | --- | --- |
@@ -449,78 +368,94 @@ core logger 创建时的 options 是 `{ module, scope?, owner? }`，第三个 sd
 
 ## 格式与解析
 
-默认一行一个 JSON 对象，即 NDJSON。msg 中的真实换行编码为 JSON 转义，不会拆成多条物理日志行。hybrid 是“可读前缀 + 制表符 + JSON”，解析应交给 SDK，不要自行寻找第一个左花括号。
+默认一行一个 JSON 对象，即 NDJSON，并且使用 v2 短键。msg 中的真实换行编码为 JSON 转义，不会拆成多条物理日志行。hybrid 是“可读前缀 + 制表符 + JSON”，解析应交给 SDK，不要自行寻找第一个左花括号。
 
 ```ts
 import { formatLine, parseLineWithMeta, type LogEntry } from '@xlogger/core/pure'
 
 const entry: LogEntry = {
-  schemaVersion: 1, ts: 1700000000000, level: 'I', module: 'NET',
-  event: 'request.done', scope: 'api', msg: '完成', data: { count: 2 },
+  schemaVersion: 2, ts: 1700000000000, level: 'I', module: 'NET',
+  event: 'request.done', scope: 'api', msg: '完成', traceId: 'abc', data: { count: 2 },
 }
-const line = formatLine(entry, { format: 'ndjson', shortKeys: true })
+const line = formatLine(entry)
 const result = parseLineWithMeta(line)
 if (result) {
-  console.log(result.entry.module, result.entry.msg)
+  console.log(result.entry.schemaVersion, result.entry.module, result.entry.msg)
   console.log(result.mergeInfo?.count)
 }
 ```
 
-编码示例：
+v2 短键示例：
 
 ```json
-{"v":1,"t":1700000000000,"l":"I","m":"NET","e":"request.done","sc":"api","msg":"完成","data":{"count":2}}
+{"v":2,"t":1700000000000,"l":"I","m":"NET","e":"request.done","sc":"api","msg":"完成","tid":"abc","d":{"count":2}}
 ```
 
-| 长字段 | 短字段 | 含义 |
+### v2 字段
+
+| 长字段 | 短字段 | 必填 | 含义 |
+| --- | --- | --- | --- |
+| schemaVersion | v | 是 | 当前写入版本 2 |
+| ts | t | 是 | Unix 毫秒时间戳 |
+| level | l | 是 | I / W / E |
+| module | m | 是 | 模块 |
+| msg | msg | 是 | 消息原文，不缩短 |
+| event | e | 否 | 业务事件名 |
+| scope | sc | 否 | 子来源 |
+| traceId | tid | 否 | 调用链 id |
+| data | d | 否 | 结构化数据 |
+
+只有字段不是 `undefined` 时才写出。`count > 1` 的相邻合并额外写出：
+
+| 长字段 | v2 短字段 | 含义 |
 | --- | --- | --- |
-| schemaVersion | v | 当前协议版本 1 |
-| ts | t | Unix 毫秒时间戳 |
-| level | l | I / W / E |
-| module | m | 模块 |
-| event | e | 可选事件 / 原始任务 key |
-| scope | sc | 可选子来源 |
-| msg | msg | 消息原文 |
-| traceId / spanId / parentSpanId | tid / sid / psid | 调用链 |
-| owner | o | 数值来源标识 |
-| data | data | 结构化数据 |
-| durationMs | dur | 毫秒耗时 |
-| taskPhase | tph | 任务阶段 |
-| sanitized | san | 宿主可设置的脱敏标记 |
+| cnt | cnt | 合并条数 |
+| gap | gap | 首尾时间差，毫秒 |
+| occurredAt | at | 每次发生的绝对时间戳 |
 
-只有字段存在时才写出对应可选值。parseLine 返回统一长字段名的 entry 或 null；parseLineWithMeta 同时返回合并元信息。解析支持部分历史编码，但不是严格的外部输入 schema 校验器；不可信输入还需调用方校验。
+### 版本分发
 
-相邻普通日志只有 level、module、event、scope、owner、msg 和编码 data 相同时才合并；带 traceId、spanId 或 taskPhase 时不合并。合并行额外包含 cnt、gap、occurredAt，解析后由 mergeInfo.count / gapMs / occurredAt 返回，不属于 LogEntry 的业务字段。
+`parseLineWithMeta` 读取 `schemaVersion` 或 `v` 后分发。长短键同时存在时以长键为准。
+
+| 版本 | 行为 |
+| --- | --- |
+| 1 | 完整读取 v1 长短键，包括 `sid`/`spanId`、`psid`/`parentSpanId`、`tph`/`taskPhase`、`dur`/`durationMs`、`o`/`owner`、`san`/`sanitized`、`data` 和 `occurredAt` |
+| 2 | 只读上面的 v2 字段。文件里如果还有旧字段，解析结果不会带上它们 |
+| 大于 2 | 提取通用核心字段和合并元信息，保留真实 `schemaVersion`，避免整行丢弃 |
+
+解析结果类型是 `ParsedLogEntry`。`schemaVersion` 不会被改写成 2。`TaskPhase` 仍导出，供桌面端识别 v1 的 `taskPhase`。`formatLine` 可以接收 `LogEntry | ParsedLogEntry`：schema 1 按 v1 键回写，schema 2 不写已删除字段。
+
+相邻合并只比较 level、module、event、scope、msg 和 data。任意一方有 `traceId` 都不合并。合并信息不属于 `LogEntry` 的业务字段，由 `mergeInfo.count` / `gapMs` / `occurredAt` 返回。
+
+v2 写入不再产生这些字段：`spanId`、`parentSpanId`、`taskPhase`、`durationMs`、`owner`、`sanitized`。
 
 ## 刷盘与应用退出
 
-| 操作 | 处理缓冲 | 补记活跃任务 | 等待已有异步写入 |
-| --- | --- | --- | --- |
-| buffer.flush / hub.flush | 是，异步 | 否 | 是 |
-| buffer.flushSync / hub.flushSync | 是，同步 | 否 | 否 |
-| manager.flushActiveTasks / hub.flushActiveTasks | 否，仅生成补记记录 | 是 | 否 |
-| hub.shutdownSync | 是，同步 | 是 | 否 |
+| 操作 | 处理缓冲 | 等待已有异步写入 |
+| --- | --- | --- |
+| buffer.flush / hub.flush | 是，异步 | 是 |
+| buffer.flushSync / hub.flushSync | 是，同步 | 否 |
+| hub.shutdownSync | 是，同步 | 否 |
 
-在可等待的正常退出流程中，先停止宿主新任务和日志输入，再补记、等待异步刷盘。Electron 中可在宿主已经控制的退出流程里执行：
+在可等待的正常退出流程中，先停止新的日志输入，再等待异步刷盘：
 
 ```ts
-hub.flushActiveTasks('应用退出')
 await hub.flush()
-hub.shutdownSync('应用退出') // 最后再尝试同步清空当前队列
+hub.shutdownSync()
 detachIpc()
 app.quit()
 ```
 
-无法等待时，在 will-quit 中做同步补记和刷盘：
+无法等待时，在 will-quit 中做同步刷盘：
 
 ```ts
 app.on('will-quit', () => {
-  hub.shutdownSync('应用退出')
+  hub.shutdownSync()
   detachIpc()
 })
 ```
 
-Node.js 的 exit 回调不能等待异步写入。SDK 不会自动注册退出信号；宿主负责协调停止输入、任务收尾与退出。
+Node.js 的 exit 回调不能等待异步写入。SDK 不会自动注册退出信号；宿主负责协调停止输入与退出。
 
 异步 sink 失败会报告并把该批放回队列等待重试，flush 的 Promise 不因这类写入失败而 reject。因此 await flush 不等同于“失败记录已经成功写盘”的确认。同步刷盘也不等待已开始的异步批次；操作系统强杀、断电和文件系统持久化保证不属于该内存缓冲区的承诺。
 
@@ -546,15 +481,15 @@ import { handleRenderProcessGone, logLastExitStateOnStart, writeLastExitState } 
 const logDirectory = app.getPath('logs')
 logLastExitStateOnStart(systemLogger, logDirectory) // 读取上次状态后写入 running
 
-app.on('render-process-gone', (_event, contents, details) => {
+app.on('render-process-gone', (_event, _contents, details) => {
   handleRenderProcessGone(systemLogger, {
-    owner: contents.id, reason: details.reason, exitCode: details.exitCode,
-  }, { logDirectory, hub })
+    reason: details.reason, exitCode: details.exitCode,
+  }, { logDirectory, getLastCrashReportId })
   hub.flushSync()
 })
 
 app.on('will-quit', () => {
-  hub.shutdownSync('应用退出')
+  hub.shutdownSync()
   writeLastExitState(logDirectory, 'clean')
 })
 ```
@@ -563,7 +498,7 @@ app.on('will-quit', () => {
 
 事件参数和退出钩子的宿主限制见 [Electron app API](https://www.electronjs.org/docs/latest/api/app#event-render-process-gone)。
 
-handler 按 owner 补记对应任务并生成 crash.detected。若宿主提供 getLastCrashReportId 则使用其 ID 关联 trace；否则生成一个随机标识，不能据此假定存在对应 dump 文件。该方法不代替 Electron crashReporter，也不安装全局异常捕获。上次退出标记支持 clean、restart、exception-restart、running；需要重启语义时由宿主决定何时写入相应状态。
+handler 用 dump id 作为 `traceId` 写一条 `crash.detected`。若宿主提供 getLastCrashReportId 则使用其 ID；否则生成一个随机标识，不能据此假定存在对应 dump 文件。该方法不代替 Electron crashReporter，也不安装全局异常捕获。上次退出标记支持 clean、restart、exception-restart、running；需要重启语义时由宿主决定何时写入相应状态。
 
 ## 序列化和脱敏
 
@@ -584,7 +519,7 @@ const hooks = {
   sanitize(entry: LogEntry): LogEntry {
     const data = entry.data ? { ...entry.data } : undefined
     if (data && 'token' in data) data.token = '[REDACTED]'
-    return { ...entry, data, sanitized: true }
+    return data ? { ...entry, data } : { ...entry, data: undefined }
   },
   onEmit(entry: LogEntry): void {
     console.log(entry.module, entry.msg)
@@ -592,7 +527,7 @@ const hooks = {
 }
 ```
 
-这个例子只处理顶层 token，不是递归脱敏方案。嵌套字段、msg 文本以及其他敏感数据需要宿主自行处理。formatValue 返回 undefined 表示默认序列化，不代表删除字段；sanitize 需返回有效 LogEntry，不是通过返回 null 来过滤日志的接口。
+这个例子只处理顶层 token，不是递归脱敏方案。嵌套字段、msg 文本以及其他敏感数据需要宿主自行处理。formatValue 返回 undefined 表示默认序列化，不代表删除字段；sanitize 需返回有效 LogEntry。v2 没有 `sanitized` 字段，脱敏结果应写进 msg 或 data。
 
 onEmit 抛错不会挡住后续 sink。formatValue 和本地 logger 的 sanitize 抛错则可能向业务传播，应保持钩子可靠。外部 entry 的 sanitize 失败可能回退原记录，不能把“没有抛错”视为脱敏成功。
 
@@ -602,9 +537,9 @@ onEmit 抛错不会挡住后续 sink。formatValue 和本地 logger 的 sanitize
 | --- | --- |
 | 创建 logger 后没有文件 | core 不自动写文件；检查 sink，或使用 hub |
 | 刚调用 info 文件还没变化 | 默认缓冲，等待静默间隔或 await flush |
-| 普通 flush 后活跃任务还在 | 这是预期行为；任务补记用 flushActiveTasks |
-| task 出现多条记录 | 检查是否 progress、stillRunning、incomplete 后补完成，或 preload 实时降级 |
-| 事件名后没有 .end | 读 taskPhase / tph，不按后缀判断 |
+| 短键里找不到 module / data | v2 默认短键，字段是 `m` 和 `d`；用 `parseLine` 会还原成长字段 |
+| 浏览器日志没有 traceId | 把 `withTrace` 给出的 id 传给 info / warn / error |
+| 相同文本没有合并 | 任意一方带 traceId 都不合并 |
 | 浏览器报 async_hooks / fs 缺失 | core 改用 /pure；页面不要导入 adapter 运行时 |
 | preload 在沙箱中 require 失败 | 当前 adapter 入口不支持直接在 sandbox:true preload 加载 |
 | data 中 Error 字段不完整或 BigInt 失败 | 区分本地 normalize 与跨进程序列化；先转换为 JSON 安全值 |
@@ -612,6 +547,6 @@ onEmit 抛错不会挡住后续 sink。formatValue 和本地 logger 的 sanitize
 | 关闭日志后磁盘还出现少量记录 | 关闭前会尝试刷掉旧队列，已有异步 IO 也可能完成 |
 | 日志目录无限增长 | 宿主必须调用 runMaintenance；SDK 没有自动周期调度 |
 | await flush 后进程仍在等待 | 检查是否写入失败触发重试，或宿主仍持续产生输入 |
-| 旧项目仍引用旧 scope | 更新 dependencies、import、打包外部依赖配置和 lockfile 后重装 |
+| 旧项目仍引用 task 或 owner | 1.0.0-beta.1 已删除任务 API 和 owner；改用 traceId |
 
 本仓库验证覆盖核心行为、模拟 IPC、文件生命周期和压缩包独立安装；实际 Electron 安全配置、WebView、React Native 和 Android 原生环境需要各自运行验证。未实现自动上传服务、原生 Android SDK 或沙箱 preload 专用入口。

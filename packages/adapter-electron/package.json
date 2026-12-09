@@ -1,7 +1,7 @@
 {
   "name": "@xlogger/adapter-electron",
-  "version": "0.2.1",
-  "description": "Electron logging hub with IPC, file rotation and crash task recovery.",
+  "version": "1.0.0-beta.1",
+  "description": "Electron logging hub with IPC, file rotation and crash correlation.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -30,7 +30,7 @@
     "prepublishOnly": "npm run build --silent && npm run typecheck --silent && npm test"
   },
   "dependencies": {
-    "@xlogger/core": "0.2.1"
+    "@xlogger/core": "1.0.0-beta.1"
   },
   "devDependencies": {
     "@types/node": "^20.11.0"

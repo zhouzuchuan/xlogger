@@ -2,7 +2,7 @@
 
 ## 本次待发布修复
 
-`@xlogger/core@0.2.1` / `@xlogger/adapter-electron@0.2.1` 修正发布包的 Node.js 运行要求为 16+；仓库开发及完整回归仍使用 Node.js 20+。Node.js 16 宿主应升级到此修复版本。
+当前工作区版本是 `@xlogger/core@1.0.0-beta.1` / `@xlogger/adapter-electron@1.0.0-beta.1`，尚未按本文流程发布。`0.2.1` 修正发布包的 Node.js 运行要求为 16+；仓库开发及完整回归仍使用 Node.js 20+。Node.js 16 宿主应使用 0.2.1 或更高版本。
 
 ## 已发布版本
 

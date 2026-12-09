@@ -1,17 +1,14 @@
 /**
  * Node / Electron logger。落盘由 emitSink 注入，core 不做 IO。
+ * 当前 traceId 来自 AsyncLocalStorage，普通 info/warn/error 自动继承。
  */
-import { CreateLoggerOptions, Logger, LogEntry, LogSDKOptions, CURRENT_SCHEMA_VERSION, LogLevel, TaskPhase } from './types'
-import { getCurrentContext, runWithTraceId } from './context'
-import { runTask } from './taskLifecycle'
+import { CreateLoggerOptions, Logger, LogEntry, LogSDKOptions, CURRENT_SCHEMA_VERSION, LogLevel } from './types'
+import { getCurrentTraceId, runWithTrace, runWithTraceId } from './context'
 import { normalizeLogData } from './sanitizeArg'
-import { getDefaultTaskManager, TaskEmitMeta, TaskManager } from './taskRegistry'
 
 export type EmitSink = (entry: LogEntry) => void
 
-export interface LoggerSdkOptions extends LogSDKOptions {
-  taskManager?: TaskManager
-}
+export type LoggerSdkOptions = LogSDKOptions
 
 /** 第 2 个参数是 string 时按 (event, msg, data?)，空 event 不写入；否则按 (msg, data?)。 */
 function parseTextCall(
@@ -26,22 +23,13 @@ function parseTextCall(
 }
 
 export function createLogger(options: CreateLoggerOptions, emitSink: EmitSink, sdkOptions?: LoggerSdkOptions): Logger {
-  const { module, owner, scope } = options
+  const { module, scope } = options
   const formatValue = sdkOptions?.formatValue
   const sanitize = sdkOptions?.sanitize
   const onEmit = sdkOptions?.onEmit
-  const taskManager = sdkOptions?.taskManager ?? getDefaultTaskManager()
 
-  function emit(
-    level: LogLevel,
-    event: string | undefined,
-    msg: string,
-    data?: Record<string, unknown>,
-    durationMs?: number,
-    taskPhase?: TaskPhase,
-    meta?: TaskEmitMeta
-  ) {
-    const ctx = meta?.trace ?? getCurrentContext()
+  function emit(level: LogLevel, event: string | undefined, msg: string, data?: Record<string, unknown>) {
+    const traceId = getCurrentTraceId()
     const normalized = normalizeLogData(data, { formatValue })
     let entry: LogEntry = {
       schemaVersion: CURRENT_SCHEMA_VERSION,
@@ -49,17 +37,11 @@ export function createLogger(options: CreateLoggerOptions, emitSink: EmitSink, s
       level,
       module,
       msg,
-      traceId: ctx?.traceId,
-      spanId: ctx?.spanId,
-      parentSpanId: ctx?.parentSpanId,
     }
     if (event) entry.event = event
     if (scope) entry.scope = scope
-    const entryOwner = meta && 'owner' in meta ? meta.owner : owner
-    if (entryOwner !== undefined) entry.owner = entryOwner
+    if (traceId !== undefined) entry.traceId = traceId
     if (normalized !== undefined) entry.data = normalized
-    if (typeof durationMs === 'number') entry.durationMs = durationMs
-    if (taskPhase !== undefined) entry.taskPhase = taskPhase
     if (sanitize) entry = sanitize(entry)
     if (onEmit) {
       try {
@@ -98,23 +80,8 @@ export function createLogger(options: CreateLoggerOptions, emitSink: EmitSink, s
     info,
     warn,
     error,
-    task(key, fn, taskOptions) {
-      return runTask(key, fn, emit, {
-        owner: taskOptions?.owner ?? owner,
-        module,
-        id: taskOptions?.id,
-        taskManager,
-      })
-    },
-    startTask(key, taskOptions) {
-      return taskManager.startManualTask(key, {
-        id: taskOptions?.id,
-        owner: taskOptions?.owner ?? owner,
-        tag: taskOptions?.tag,
-        startedAt: taskOptions?.startedAt,
-        scope: taskOptions?.scope ?? scope ?? module,
-        emit,
-      })
+    withTrace(fn) {
+      return runWithTrace(fn)
     },
     withTraceId(traceId, fn) {
       return runWithTraceId(traceId, fn)
