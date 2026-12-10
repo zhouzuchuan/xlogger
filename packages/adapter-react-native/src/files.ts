@@ -274,18 +274,30 @@ export function createLogFileStore(options: LogFileStoreOptions) {
     return stuck
   }
 
+  function highestTodayIndex(files: ListedFile[], today: string): number {
+    let maxIndex = -1
+    for (const file of files) {
+      if (file.date !== today || file.legacy) continue
+      if (file.index > maxIndex) maxIndex = file.index
+    }
+    return maxIndex
+  }
+
+  function resumablePlain(files: ListedFile[], today: string, maxIndex: number): { file: ListedFile; bytes: number } | null {
+    if (maxIndex < 0) return null
+    const plain = files.find((file) => file.date === today && !file.legacy && !file.compressed && file.index === maxIndex)
+    if (!plain || plain.path === uncertainPath) return null
+    const bytes = active?.path === plain.path ? Math.max(active.bytes, plain.size) : plain.size
+    if (bytes < maxFileSizeBytes) return { file: plain, bytes }
+    return null
+  }
+
   function protectedPaths(files: ListedFile[]): Set<string> {
     const today = formatLocalDate()
     const paths = new Set<string>()
     if (active?.path && active.path !== uncertainPath) paths.add(active.path)
-    const todayFiles = files.filter((file) => file.date === today && !file.legacy && !file.compressed)
-    let maxIndex = -1
-    for (const file of todayFiles) if (file.index > maxIndex) maxIndex = file.index
-    if (maxIndex < 0) return paths
-    const plain = todayFiles.find((file) => file.index === maxIndex)
-    if (!plain || plain.path === uncertainPath) return paths
-    const bytes = active?.path === plain.path ? Math.max(active.bytes, plain.size) : plain.size
-    if (bytes < maxFileSizeBytes) paths.add(plain.path)
+    const open = resumablePlain(files, today, highestTodayIndex(files, today))
+    if (open) paths.add(open.file.path)
     return paths
   }
 
@@ -357,17 +369,11 @@ export function createLogFileStore(options: LogFileStoreOptions) {
 
   function selectResume(files: ListedFile[]): Shard {
     const today = formatLocalDate()
-    let maxIndex = -1
-    for (const file of files) {
-      if (file.date === today && !file.legacy && !file.compressed && file.index > maxIndex) maxIndex = file.index
-    }
-    if (maxIndex < 0) return { date: today, index: 0, bytes: 0, path: filePath(today, 0) }
-    const plain = files.find((file) => file.date === today && !file.legacy && !file.compressed && file.index === maxIndex)
-    if (plain && plain.path !== uncertainPath) {
-      const bytes = active?.path === plain.path ? Math.max(active.bytes, plain.size) : plain.size
-      if (bytes < maxFileSizeBytes) return { date: today, index: maxIndex, bytes, path: plain.path }
-    }
-    return { date: today, index: maxIndex + 1, bytes: 0, path: filePath(today, maxIndex + 1) }
+    const maxIndex = highestTodayIndex(files, today)
+    const open = resumablePlain(files, today, maxIndex)
+    if (open) return { date: today, index: maxIndex, bytes: open.bytes, path: open.file.path }
+    const index = maxIndex < 0 ? 0 : maxIndex + 1
+    return { date: today, index, bytes: 0, path: filePath(today, index) }
   }
 
   async function usableGzipPaths(files: ListedFile[]): Promise<Set<string>> {

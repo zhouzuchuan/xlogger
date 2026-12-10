@@ -60,6 +60,12 @@ function createMemoryFs(root = '/logs') {
       files.set(dest, body)
       files.delete(source)
     },
+    async read(filePath, length, position, encoding) {
+      const body = files.get(filePath)
+      if (!body) throw new Error('missing')
+      const slice = body.subarray(position, position + length)
+      return encoding === 'base64' ? slice.toString('base64') : slice.toString('utf8')
+    },
   }
   return api
 }
@@ -557,6 +563,50 @@ test('a resolved gzip that is not gzip is not published', async () => {
   } finally {
     await fsp.rm(root, { recursive: true, force: true })
   }
+})
+
+test('an archived same-day shard keeps its index and the next write uses the following one', async () => {
+  const memory = createMemoryFs()
+  const date = formatLocalDate()
+  const history = Buffer.from('synthetic history\n')
+  memory.files.set(`/logs/${date}.xlog`, history)
+  const gzipFile = async (source, target) => {
+    const body = memory.files.get(source)
+    if (!body) throw new Error('missing')
+    memory.files.set(target, zlib.gzipSync(body))
+  }
+  const loggerHub = hub(memory, { maxFileSizeBytes: history.length, gzipFile })
+  await loggerHub.runMaintenance({ compressOld: true })
+  assert.equal(memory.files.has(`/logs/${date}.xlog`), false)
+  assert.deepEqual(zlib.gunzipSync(memory.files.get(`/logs/${date}.xlogz`)), history)
+  loggerHub.getModuleLogger('QA').info('after archive')
+  await loggerHub.flush()
+  const listed = (await loggerHub.listLogFiles()).map((filePath) => path.posix.basename(filePath)).sort()
+  assert.deepEqual(listed, [`${date}.1.xlog`, `${date}.xlogz`])
+  await loggerHub.runMaintenance()
+  const after = readAll(memory).map((file) => path.posix.basename(file.filePath)).sort()
+  assert.deepEqual(after, [`${date}.1.xlog`, `${date}.xlogz`])
+  assert.deepEqual(zlib.gunzipSync(memory.files.get(`/logs/${date}.xlogz`)), history)
+  assert.equal(messages(memory.files.get(`/logs/${date}.1.xlog`).toString('utf8'))[0].msg, 'after archive')
+
+  const gap = createMemoryFs()
+  const archived = zlib.gzipSync(Buffer.from('older shard\n'))
+  const duplicate = Buffer.from('closed copy\n')
+  gap.files.set(`/logs/${date}.1.xlog`, duplicate)
+  gap.files.set(`/logs/${date}.1.xlogz`, zlib.gzipSync(duplicate))
+  gap.files.set(`/logs/${date}.4.xlogz`, archived)
+  gap.files.set(`/logs/${date}.9.log`, Buffer.from('legacy\n'))
+  const gapHub = hub(gap, { maxFileSizeBytes: duplicate.length })
+  gapHub.getModuleLogger('QA').info('after gap')
+  await gapHub.flush()
+  await gapHub.runMaintenance()
+  const gapNames = readAll(gap).map((file) => path.posix.basename(file.filePath)).sort()
+  assert.deepEqual(gapNames, [`${date}.1.xlogz`, `${date}.4.xlogz`, `${date}.5.xlog`, `${date}.9.log`])
+  const gapListed = (await gapHub.listLogFiles()).map((filePath) => path.posix.basename(filePath)).sort()
+  assert.deepEqual(gapListed, gapNames)
+  assert.equal(messages(gap.files.get(`/logs/${date}.5.xlog`).toString('utf8'))[0].msg, 'after gap')
+  assert.deepEqual(zlib.gunzipSync(gap.files.get(`/logs/${date}.4.xlogz`)), Buffer.from('older shard\n'))
+  assert.deepEqual(zlib.gunzipSync(gap.files.get(`/logs/${date}.1.xlogz`)), duplicate)
 })
 
 test('built files do not import node builtins or react-native', () => {
