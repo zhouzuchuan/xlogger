@@ -175,7 +175,7 @@ pure 也导出 `createLogBuffer`、`parseLineWithMeta` 和 `createTraceId`。浏
 
 ## React Native
 
-`@xlogger/adapter-react-native` 只用 `@xlogger/core/pure`。它不导入 `react-native`、文件系统库或 Node 内建模块。宿主传入目录，以及与 `@dr.pogodin/react-native-fs` 同形的 `mkdir`、`readDir`、`appendFile`、`unlink`、`moveFile`。
+`@xlogger/adapter-react-native` 只用 `@xlogger/core/pure`。它不导入 `react-native`、文件系统库或 Node 内建模块。宿主传入目录，以及与 `@dr.pogodin/react-native-fs` 同形的 `mkdir`、`readDir`、`appendFile`、`unlink`。方法调用会保留 `this`。显式压缩还要 `moveFile`、`read` 和 `gzipFile`。
 
 ```ts
 import * as RNFS from '@dr.pogodin/react-native-fs'
@@ -185,18 +185,19 @@ const hub = createReactNativeLoggerHub({
   logDirectory: `${RNFS.DocumentDirectoryPath}/logs`,
   fs: {
     mkdir: (dir) => RNFS.mkdir(dir),
-    exists: RNFS.exists,
-    readDir: RNFS.readDir,
-    appendFile: RNFS.appendFile,
-    unlink: RNFS.unlink,
-    moveFile: RNFS.moveFile,
+    exists: (path) => RNFS.exists(path),
+    readDir: (path) => RNFS.readDir(path),
+    appendFile: (path, contents, encoding) => RNFS.appendFile(path, contents, encoding),
+    unlink: (path) => RNFS.unlink(path),
+    moveFile: (source, dest) => RNFS.moveFile(source, dest),
+    read: (path, length, position, encoding) => RNFS.read(path, length, position, encoding),
   },
 })
 hub.getModuleLogger('APP', 'init').info('深链', { hasValue: '是' })
 await hub.flush()
 ```
 
-同一模块和 scope 复用一个 logger。调用签名与浏览器 logger 相同，traceId 显式放在最后。默认短键 NDJSON、5 MiB 分片、7 个日历日和 50 MiB 总量。`flush()` 失败时保留批次并抛错。进入后台或导出前由宿主调用 `flush()`。只有 `runMaintenance({ compressOld: true })` 且宿主提供 `gzipFile` 时，才把已经关闭的分片压成 gzip `.xlogz`。业务包装、脱敏和加密 ZIP 留在应用里。包内示例见 [adapter-react-native/README.md](../packages/adapter-react-native/README.md)。
+同一模块和 scope 复用一个 logger。调用签名与浏览器 logger 相同，traceId 显式放在最后。默认短键 NDJSON、7 个日历日和 50 MiB 总量。分片默认 5 MiB：当前文件已有内容且加上本批 UTF-8 字节会超过上限时才换编号，空分片仍写下超过上限的一批。历史 `.log` 会列入导出，新的写入仍是 `.xlog`。`flush()` 失败时按原顺序保留批次并抛错。进入后台或导出前由宿主调用 `flush()`。只有 `runMaintenance({ compressOld: true })` 且宿主提供 `gzipFile` 时，才把已经关闭的分片压成 gzip `.xlogz`；SDK 只用 `read` 核对临时文件的 gzip 头，不内置解压器。业务包装、脱敏和加密 ZIP 留在应用里。包内示例见 [adapter-react-native/README.md](../packages/adapter-react-native/README.md)。
 
 ## Electron 主进程
 

@@ -16,11 +16,12 @@ const hub = createReactNativeLoggerHub({
   logDirectory: `${RNFS.DocumentDirectoryPath}/logs`,
   fs: {
     mkdir: (path) => RNFS.mkdir(path),
-    exists: RNFS.exists,
-    readDir: RNFS.readDir,
-    appendFile: RNFS.appendFile,
-    unlink: RNFS.unlink,
-    moveFile: RNFS.moveFile,
+    exists: (path) => RNFS.exists(path),
+    readDir: (path) => RNFS.readDir(path),
+    appendFile: (path, contents, encoding) => RNFS.appendFile(path, contents, encoding),
+    unlink: (path) => RNFS.unlink(path),
+    moveFile: (source, dest) => RNFS.moveFile(source, dest),
+    read: (path, length, position, encoding) => RNFS.read(path, length, position, encoding),
   },
 })
 
@@ -33,20 +34,20 @@ const paths = await hub.listLogFiles()
 
 `getModuleLogger(module, scope?)` 会复用同一个 logger。`info` / `warn` / `error` 与 pure 的浏览器 logger 相同：`(msg, data?, traceId?)` 或 `(event, msg, data?, traceId?)`。没有 AsyncLocalStorage，traceId 必须显式传入。
 
-默认短键 NDJSON、5 MiB 分片、保留 7 个本地日历日、目录合计 50 MiB。当前写入分片和接下来要续写的分片不会被清理。进程重启后从当天未写满的最后一个 `.xlog` 继续追加。
+默认短键 NDJSON、保留 7 个本地日历日、目录合计 50 MiB。分片上限默认 5 MiB，按 UTF-8 字节计。当前分片已经有内容，并且加上这一批会超过上限时，才换到下一个 `.N.xlog`。空分片仍会收下超过上限的一批，避免这一批没有地方可写。当前写入分片不会被清理。进程重启后从当天未写满的最后一个 `.xlog` 继续追加。历史日期分片 `.log` 和 `.N.log` 会进入导出并参与同样的日龄和容量规则，但不会当成 `.xlog` / `.xlogz` 的副本，新的写入也不会续到 `.log`。
 
-`flush()` 会等待缓冲区落盘。写入失败时批次按原顺序保留，这次 `flush()` 会抛错，不会按静默间隔无限重试，也不会把失败报成成功。若追加已经写出一部分再失败，下一次从新的分片重写这批完整记录，避免把同一批再拼到可能写了一半的文件上。
+`flush()` 会等待缓冲区落盘。写入失败时批次按原顺序保留，这次 `flush()` 会抛错，不会按静默间隔无限重试，也不会把失败报成成功。重叠的 `flush()` 和失败重试走同一条队列，失败批次的取出、合并和写回不会被另一次 flush 拆开。若追加已经写出一部分再失败，下一次从新的分片重写这批完整记录，避免把同一批再拼到可能写了一半的文件上。删文件失败时仍按文件还在计算占用；清不掉且空间不够时 `flush()` 抛错，已经在盘上的日志保留。`NaN`、负数和其他非法的大小或日龄会在删除文件之前被拒绝。
 
 `sanitize` 沿用 core 的记录级回调。回调抛错或返回无效记录时，只落一条“日志脱敏失败”，不把原始字段或异常文本写进文件和控制台。
 
 ## 维护与压缩
 
-平时只写 `.xlog`。需要压缩已经轮转、不再续写的分片时，由宿主提供文件到文件的 gzip，并显式打开维护：
+平时只写 `.xlog`。需要压缩已经轮转、不再续写的分片时，由宿主提供文件到文件的 gzip，并显式打开维护。这时 `fs` 还要提供 `moveFile` 和 `read(path, length, position, encoding)`。`read` 用来以 `base64` 查看临时文件开头，只有显式压缩才需要：
 
 ```ts
 await hub.runMaintenance({ compressOld: true })
 ```
 
-gzip 先写到 `*.xlogz.partial`，确认结果非空并改成最终 `.xlogz` 之后才删除原来的 `.xlog`。失败时保留原文件并删掉半成品。再次维护会清掉残留的 `.xlogz.partial`；同一分片若同时留下 `.xlog` 和 `.xlogz`，只保留并列出一份。`listLogFiles()` 返回保留期内可导出的路径，能识别 `.xlogz`。
+gzip 先写到当前前缀下的 `*.xlogz.partial`。SDK 不解压文件，只确认临时结果达到 gzip 的最小长度并且文件头是 gzip，然后用 `moveFile` 发布为 `.xlogz`，最后才删除原来的 `.xlog`。完整的 gzip 内容仍由宿主的压缩实现负责。长度不够、文件头不对或发布失败时保留原文件，并删掉这次的半成品。再次维护只会清掉当前前缀能识别的 `.xlogz.partial`。同一 `.xlog` / `.xlogz` 要在确认归档可用之后才删除未压缩的那份。`listLogFiles()` 只做逻辑去重并返回路径，不借导出去删文件；物理清理留在写入和维护里。返回值包含保留期内的 `.xlog`、`.xlogz` 和历史 `.log`。
 
 应用被系统杀掉时，尚未 flush 的缓冲区会丢失。前后台监听由宿主在进入后台时 `await hub.flush()`。

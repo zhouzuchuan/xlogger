@@ -267,7 +267,20 @@ test('maintenance gzips closed shards, drops partials, and lists one copy', asyn
     },
     appendFile: (filePath, contents, encoding) => fsp.appendFile(filePath, contents, encoding || 'utf8'),
     unlink: (filePath) => fsp.unlink(filePath),
-    moveFile: (source, dest) => fsp.rename(source, dest),
+    async moveFile(source, dest) {
+      await fsp.rename(source, dest)
+    },
+    async read(filePath, length, position, encoding) {
+      const handle = await fsp.open(filePath, 'r')
+      try {
+        const buffer = Buffer.alloc(length)
+        const { bytesRead } = await handle.read(buffer, 0, length, position)
+        const slice = buffer.subarray(0, bytesRead)
+        return encoding === 'base64' ? slice.toString('base64') : slice.toString('utf8')
+      } finally {
+        await handle.close()
+      }
+    },
   }
   const gzipFile = (source, dest) => pipeline(fs.createReadStream(source), zlib.createGzip(), fs.createWriteStream(dest))
   try {
@@ -316,6 +329,231 @@ test('maintenance gzips closed shards, drops partials, and lists one copy', asyn
     await assert.rejects(broken.runMaintenance({ compressOld: true }), /日志压缩失败/)
     assert.deepEqual(await fsp.readFile(path.join(root, `${formatLocalDate()}.1.xlog`)), before)
     assert.equal((await fsp.readdir(root)).some((name) => name.endsWith('.partial')), false)
+  } finally {
+    await fsp.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('overlapping flushes keep a failed batch ahead of the next one', async () => {
+  const memory = createMemoryFs()
+  let attempts = 0
+  let notify
+  let release
+  const retryEntered = new Promise((resolve) => {
+    notify = resolve
+  })
+  const retryGate = new Promise((resolve) => {
+    release = resolve
+  })
+  const baseAppend = memory.appendFile.bind(memory)
+  memory.appendFile = async (filePath, contents) => {
+    attempts += 1
+    if (attempts === 2) {
+      notify()
+      await retryGate
+      throw new Error('retry inventory blocked')
+    }
+    if (attempts <= 3) throw new Error('synthetic failure')
+    await baseAppend(filePath, contents)
+  }
+  const loggerHub = hub(memory, { buffer: { maxCount: 50, flushIntervalMs: 60000, maxLineLength: 100000 } })
+  const logger = loggerHub.getModuleLogger('QA')
+  logger.info('first')
+  const firstFlush = loggerHub.flush().then(() => 'ok', () => 'failed')
+  await retryEntered
+  logger.info('second')
+  const secondFlush = loggerHub.flush().then(() => 'ok', () => 'failed')
+  await new Promise((resolve) => setImmediate(resolve))
+  release()
+  const outcomes = await Promise.all([firstFlush, secondFlush])
+  await loggerHub.flush()
+  const written = readAll(memory).map((file) => file.text).join('')
+  assert.equal(outcomes[0], 'failed')
+  assert.deepEqual(messages(written).map((entry) => entry.msg), ['first', 'second'])
+})
+
+test('a denied unlink still occupies quota and flush keeps the original', async () => {
+  const memory = createMemoryFs()
+  const older = `/logs/${shiftDate(-1)}.xlog`
+  memory.files.set(older, Buffer.alloc(175, 0x61))
+  memory.unlink = async (filePath) => {
+    if (filePath === older) throw new Error('synthetic EACCES')
+    memory.files.delete(filePath)
+  }
+  const loggerHub = hub(memory, { maxDirectoryBytes: 200 })
+  loggerHub.getModuleLogger('QA').info('new synthetic message')
+  await assert.rejects(loggerHub.flush(), /LOG_DIRECTORY_CAPACITY/)
+  assert.equal(memory.files.has(older), true)
+  assert.equal([...memory.files.keys()].join(','), older)
+  const actual = [...memory.files.values()].reduce((sum, body) => sum + body.length, 0)
+  assert.equal(actual, 175)
+})
+
+test('invalid limits are rejected before any file is removed', async () => {
+  const memory = createMemoryFs()
+  const filePath = `/logs/${shiftDate(-8)}.xlog`
+  memory.files.set(filePath, Buffer.from('keep'))
+  let unlinks = 0
+  const baseUnlink = memory.unlink.bind(memory)
+  memory.unlink = async (target) => {
+    unlinks += 1
+    await baseUnlink(target)
+  }
+  assert.throws(() => hub(memory, { maxDirectoryBytes: Number.NaN }), /maxDirectoryBytes/)
+  assert.throws(() => hub(memory, { maxFileSizeBytes: -1 }), /maxFileSizeBytes/)
+  assert.throws(() => hub(memory, { retentionDays: -1 }), /retentionDays/)
+  const loggerHub = hub(memory)
+  await assert.rejects(loggerHub.runMaintenance({ maxDirectoryBytes: Number.NaN }), /maxDirectoryBytes/)
+  await assert.rejects(loggerHub.runMaintenance({ retentionDays: 1.5 }), /retentionDays/)
+  assert.equal(unlinks, 0)
+  assert.equal(memory.files.has(filePath), true)
+})
+
+test('maintenance only removes partials for its own prefix', async () => {
+  const memory = createMemoryFs()
+  const day = shiftDate(-1)
+  const ownPartial = `/logs/own-${day}.xlogz.partial`
+  const otherPartial = `/logs/other-${day}.xlogz.partial`
+  memory.files.set(ownPartial, Buffer.from('own temp'))
+  memory.files.set(otherPartial, Buffer.from('a different hub'))
+  const loggerHub = hub(memory, { filePrefix: 'own-' })
+  await loggerHub.runMaintenance()
+  assert.equal(memory.files.has(ownPartial), false)
+  assert.equal(memory.files.has(otherPartial), true)
+})
+
+test('listLogFiles dedupes without deleting and includes legacy log shards', async () => {
+  const memory = createMemoryFs()
+  memory.read = async function read(filePath, length, position, encoding) {
+    const body = memory.files.get(filePath)
+    if (!body) throw new Error('missing')
+    const slice = body.subarray(position, position + length)
+    return encoding === 'base64' ? slice.toString('base64') : slice.toString('utf8')
+  }
+  const day = shiftDate(-1)
+  const plain = Buffer.from('plain-body')
+  const legacy = `/logs/${day}.log`
+  const legacyIndexed = `/logs/${day}.1.log`
+  const archived = `/logs/${day}.xlogz`
+  const uncompressed = `/logs/${day}.xlog`
+  const foreign = `/logs/other-${day}.xlogz.partial`
+  memory.files.set(legacy, Buffer.from('{"v":2,"l":"I","m":"QA","msg":"synthetic old"}\n'))
+  memory.files.set(legacyIndexed, Buffer.from('indexed legacy'))
+  memory.files.set(uncompressed, plain)
+  memory.files.set(archived, zlib.gzipSync(plain))
+  memory.files.set(foreign, Buffer.from('leave me'))
+  const loggerHub = hub(memory)
+  const listed = await loggerHub.listLogFiles()
+  assert.deepEqual(listed.sort(), [legacy, legacyIndexed, archived].sort())
+  assert.equal(memory.files.has(uncompressed), true)
+  assert.equal(memory.files.has(archived), true)
+  assert.equal(memory.files.has(legacy), true)
+  assert.equal(memory.files.has(foreign), true)
+  await loggerHub.runMaintenance()
+  assert.equal(memory.files.has(legacy), true)
+  assert.equal(memory.files.has(legacyIndexed), true)
+  assert.equal(memory.files.has(uncompressed), false)
+  assert.equal(memory.files.has(archived), true)
+  loggerHub.getModuleLogger('QA').info('new')
+  await loggerHub.flush()
+  assert.equal(memory.files.has(`/logs/${formatLocalDate()}.xlog`), true)
+  assert.equal(memory.files.has(legacy), true)
+})
+
+test('a resolved gzip that is not gzip is not published', async () => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'xlogger-rn-bad-gzip-'))
+  const day = shiftDate(-1)
+  const raw = path.join(root, `${day}.xlog`)
+  const known = '{"v":2,"l":"I","m":"QA","msg":"synthetic old"}\n'
+  const api = {
+    marker: true,
+    async mkdir(dir) {
+      if (!this.marker) throw new Error('lost this')
+      await fsp.mkdir(dir, { recursive: true })
+    },
+    async exists(filePath) {
+      if (!this.marker) throw new Error('lost this')
+      try {
+        await fsp.access(filePath)
+        return true
+      } catch {
+        return false
+      }
+    },
+    async readDir(dir) {
+      if (!this.marker) throw new Error('lost this')
+      const names = await fsp.readdir(dir)
+      const items = []
+      for (const name of names) {
+        const filePath = path.join(dir, name)
+        const stat = await fsp.stat(filePath)
+        items.push({ name, path: filePath, size: stat.size, isFile: () => stat.isFile() })
+      }
+      return items
+    },
+    async appendFile(filePath, contents, encoding) {
+      if (!this.marker) throw new Error('lost this')
+      await fsp.appendFile(filePath, contents, encoding || 'utf8')
+    },
+    async unlink(filePath) {
+      if (!this.marker) throw new Error('lost this')
+      await fsp.unlink(filePath)
+    },
+    async moveFile(source, dest) {
+      if (!this.marker) throw new Error('lost this')
+      await fsp.rename(source, dest)
+    },
+    async read(filePath, length, position, encoding) {
+      if (!this.marker) throw new Error('lost this')
+      const handle = await fsp.open(filePath, 'r')
+      try {
+        const buffer = Buffer.alloc(length)
+        const { bytesRead } = await handle.read(buffer, 0, length, position)
+        const slice = buffer.subarray(0, bytesRead)
+        return encoding === 'base64' ? slice.toString('base64') : slice.toString('utf8')
+      } finally {
+        await handle.close()
+      }
+    },
+  }
+  try {
+    await fsp.writeFile(raw, known)
+    const loggerHub = createReactNativeLoggerHub({
+      logDirectory: root,
+      fs: api,
+      gzipFile: async (source, target) => {
+        await fsp.writeFile(target, 'not gz')
+      },
+    })
+    await assert.rejects(loggerHub.runMaintenance({ compressOld: true }), /日志压缩失败/)
+    assert.equal(await fsp.readFile(raw, 'utf8'), known)
+    assert.equal((await fsp.readdir(root)).includes(`${day}.xlogz`), false)
+    assert.equal((await fsp.readdir(root)).some((name) => name.endsWith('.partial')), false)
+
+    const short = Buffer.alloc(10)
+    short[0] = 0x1f
+    short[1] = 0x8b
+    short[2] = 0x08
+    const shortHub = createReactNativeLoggerHub({
+      logDirectory: root,
+      fs: api,
+      gzipFile: async (source, target) => {
+        await fsp.writeFile(target, short)
+      },
+    })
+    await assert.rejects(shortHub.runMaintenance({ compressOld: true }), /日志压缩失败/)
+    assert.equal(await fsp.readFile(raw, 'utf8'), known)
+    assert.equal((await fsp.readdir(root)).includes(`${day}.xlogz`), false)
+
+    const good = createReactNativeLoggerHub({
+      logDirectory: root,
+      fs: api,
+      gzipFile: (source, dest) => pipeline(fs.createReadStream(source), zlib.createGzip(), fs.createWriteStream(dest)),
+    })
+    await good.runMaintenance({ compressOld: true })
+    assert.equal(fs.existsSync(raw), false)
+    const published = zlib.gunzipSync(await fsp.readFile(path.join(root, `${day}.xlogz`)))
+    assert.equal(published.toString('utf8'), known)
   } finally {
     await fsp.rm(root, { recursive: true, force: true })
   }

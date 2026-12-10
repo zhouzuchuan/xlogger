@@ -51,7 +51,7 @@ export interface ReactNativeLoggerHub {
   flush(): Promise<void>
   /** 删除过期和超量文件。compressOld 为 true 时才压缩已经关闭的分片。 */
   runMaintenance(options?: MaintenanceOptions): Promise<void>
-  /** 保留期内可导出的 .xlog / .xlogz 路径，不含半成品，同一分片只返回一份。 */
+  /** 保留期内可导出的 .xlog、.xlogz 和历史 .log。不删除文件；同一 .xlog/.xlogz 只返回一份。 */
   listLogFiles(): Promise<string[]>
 }
 
@@ -118,6 +118,29 @@ export function createReactNativeLoggerHub(options: ReactNativeLoggerHubOptions)
   const loggers = new Map<string, BrowserLogger>()
   let pending: string[] | null = null
   let pendingError: unknown = null
+  let gate: Promise<void> = Promise.resolve()
+
+  function serialize<T>(work: () => Promise<T>): Promise<T> {
+    const run = gate.then(work, work)
+    gate = run.then(
+      () => undefined,
+      () => undefined,
+    )
+    return run
+  }
+
+  async function takeAndWrite(extra: string[]): Promise<void> {
+    const batch = pending ? pending.concat(extra) : extra
+    pending = null
+    pendingError = null
+    try {
+      await store.writeLines(batch)
+    } catch (error) {
+      pending = batch
+      pendingError = error
+      throw error
+    }
+  }
 
   const onEmit = (entry: LogEntry) => {
     if (options.console) {
@@ -131,18 +154,13 @@ export function createReactNativeLoggerHub(options: ReactNativeLoggerHubOptions)
   }
 
   const buffer = createLogBuffer({
-    sink: async (lines) => {
-      const batch = pending ? pending.concat(lines) : lines
-      pending = null
-      pendingError = null
+    sink: (lines) => serialize(async () => {
       try {
-        await store.writeLines(batch)
-      } catch (error) {
+        await takeAndWrite(lines)
+      } catch {
         // 不向外抛。buffer 收到异常后会无限按静默间隔重试，并且 flush 仍返回成功。
-        pending = batch
-        pendingError = error
       }
-    },
+    }),
     format: options.format,
     shortKeys: options.shortKeys,
     minLevel: options.minLevel,
@@ -157,18 +175,11 @@ export function createReactNativeLoggerHub(options: ReactNativeLoggerHubOptions)
     onEmit: options.console || options.onEmit ? onEmit : undefined,
   }
 
-  async function flushPending(): Promise<void> {
-    if (!pending) return
-    const batch = pending
-    pending = null
-    pendingError = null
-    try {
-      await store.writeLines(batch)
-    } catch (next) {
-      pending = batch
-      pendingError = next
-      throw next
-    }
+  function flushPending(): Promise<void> {
+    return serialize(async () => {
+      if (!pending) return
+      await takeAndWrite([])
+    })
   }
 
   return {

@@ -5,11 +5,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/zhouzuchuan/loglens.git",
+    "url": "git+https://github.com/zhouzuchuan/xlogger.git",
     "directory": "packages/adapter-react-native"
   },
-  "homepage": "https://github.com/zhouzuchuan/loglens#readme",
-  "bugs": "https://github.com/zhouzuchuan/loglens/issues",
+  "homepage": "https://github.com/zhouzuchuan/xlogger#readme",
+  "bugs": "https://github.com/zhouzuchuan/xlogger/issues",
   "keywords": ["logging", "react-native", "log-rotation"],
   "engines": { "node": ">=16" },
   "publishConfig": { "access": "public", "registry": "https://registry.npmjs.org/" },
