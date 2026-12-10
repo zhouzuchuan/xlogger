@@ -1,0 +1,34 @@
+{
+  "name": "@xlogger/adapter-react-native",
+  "version": "1.0.0-beta.1",
+  "description": "React Native logging hub with an injected filesystem, daily shards and optional gzip maintenance.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zhouzuchuan/loglens.git",
+    "directory": "packages/adapter-react-native"
+  },
+  "homepage": "https://github.com/zhouzuchuan/loglens#readme",
+  "bugs": "https://github.com/zhouzuchuan/loglens/issues",
+  "keywords": ["logging", "react-native", "log-rotation"],
+  "engines": { "node": ">=16" },
+  "publishConfig": { "access": "public", "registry": "https://registry.npmjs.org/" },
+  "type": "commonjs",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./package.json": "./package.json"
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node test/integration.cjs",
+    "prepack": "npm run build --silent",
+    "prepublishOnly": "npm run build --silent && npm run typecheck --silent && npm test"
+  },
+  "dependencies": {
+    "@xlogger/core": "1.0.0-beta.1"
+  }
+}

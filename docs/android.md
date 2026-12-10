@@ -1,6 +1,6 @@
 # Android 与跨平台复用
 
-目前 Loglens 只有 JavaScript / TypeScript SDK 和 Electron 适配层，没有 Android 原生 SDK，也没有在 React Native 或 Android WebView 中执行过验证。下面说明可以复用的边界和后续实现路线，不表示这些平台已支持。
+目前 SDK 有 JavaScript / TypeScript 核心、Electron 适配层和 React Native 适配层，没有 Android 原生 SDK。React Native 适配层在 JS 里通过宿主注入的文件接口写日志，不包含原生模块。下面的原生和 WebView 路线仍未实现。
 
 ## 是否必须重写
 
@@ -9,7 +9,7 @@
 | 应用形态 | 当前 TS 实现的复用范围 | 仍需实现和验证 |
 | --- | --- | --- |
 | Kotlin / Java 原生应用 | 复用 v2 协议、字段、日志样例和解析工具；不直接复用 npm 代码 | 原生日志 API、序列化、缓冲、traceId、文件和生命周期 |
-| React Native 的 JS 代码 | 可以评估复用 @xlogger/core/pure 的日志、格式、缓冲和显式 traceId | Metro / JS 引擎兼容性、原生文件桥接、生命周期、原生侧日志 |
+| React Native 的 JS 代码 | `@xlogger/adapter-react-native` 复用 pure 的日志、格式、缓冲和显式 traceId，并由宿主注入已有文件接口 | 目标应用自己的 Metro / Hermes 打包、真机落盘和前后台 flush |
 | Android WebView 中的页面 | 可以评估在打包后的页面中复用 /pure | WebView JS 兼容性、受限桥接、文件写入、应用生命周期 |
 | Flutter 的 Dart 业务 | 复用协议和语义；Dart 不直接导入该 npm SDK | Dart 实现或平台插件，以及原生写入部分 |
 
@@ -55,12 +55,13 @@ Android 的 Logcat 可作为附加输出，但仅输出到 Logcat 不等于实�
 
 ### React Native / WebView 的 JS 业务
 
-先用 pure 生成记录，把 sink 接到宿主已经提供的原生文件或传输通道：
+React Native 业务使用 `@xlogger/adapter-react-native`。调用示例和文件、压缩边界见该包 README，以及[使用指南](usage.md)的 React Native 一节。宿主继续提供现成的文件实现和后台时的 `flush()`，不需要为日志再写一个原生模块。
+
+WebView 页面仍只评估 `@xlogger/core/pure`。页面里没有适配层的文件 hub：
 
 ```ts
 import { createBrowserLogger, formatLine } from '@xlogger/core/pure'
 
-// appendLine 是宿主实现的桥接接口，不是本 SDK 已提供的 API。
 declare const appendLine: (line: string) => void
 
 const logger = createBrowserLogger(
@@ -70,12 +71,12 @@ const logger = createBrowserLogger(
 logger.info('页面打开', { name: 'home' })
 ```
 
-这只是接口边界示意，不是已经可运行的 Android 示例。桥接 API、线程、原生存储路径、投递确认、错误和生命周期都要实现；如果桥接是异步的，还要定义队列和刷盘语义。JS 侧把 traceId 显式传给 info / warn / error。
+`appendLine` 仍是页面宿主自己的桥，不是 SDK 已提供的 WebView API。JS 侧把 traceId 显式传给 info / warn / error。
 
 原生 Kotlin 业务的日志不会自动被 JS logger 捕获。需要收集原生代码日志时，仍要有原生生产端，或将受控的原生事件转发给 JS；应根据稳定性、启动时机和 JS 引擎不可用时的行为选择。
 
 ## 当前工程应如何准备
 
-现在保留 pure 与平台 adapter 的边界，稳定日志协议和行为测试即可。等 Android 的真实技术栈确定后再选择原生 SDK或 JS 桥接。无须为未来复用将当前日志核心重写为 C++，也无须预先创建空的 adapter-android 包。
+现在保留 pure 与平台 adapter 的边界。React Native 落盘走 `@xlogger/adapter-react-native`。等 Android 原生技术栈确定后再做原生 SDK。无须为未来复用将当前日志核心重写为 C++，也无须预先创建空的 adapter-android 包。
 
 平台能力依据：[Android WebView 与 JavaScript](https://developer.android.com/develop/ui/views/layout/webapps/webview)、[React Native 原生模块](https://reactnative.dev/docs/native-platform)、[Android Log API](https://developer.android.com/reference/android/util/Log)。本文关于 Loglens 复用范围的判断来自当前源码与这些运行环境的差异，移动端兼容性尚待实际验证。

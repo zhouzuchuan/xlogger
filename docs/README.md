@@ -11,10 +11,11 @@ XLogger 帮助开发者把应用事件和调用链记录下来，再用桌面客
 | Node.js | `@xlogger/core` | 记录信息、警告和错误。用一条 `traceId` 把同一次操作串起来。 |
 | 浏览器 | `@xlogger/core/pure` | 复用格式化、v1 / v2 解析和缓冲。通过显式 `traceId` 关联记录，由宿主决定如何输出。 |
 | Electron | `@xlogger/adapter-electron` | 在主进程汇聚日志，接收 preload 和子进程的记录，按日期和大小分片，并按保留策略清理或压缩。 |
+| React Native | `@xlogger/adapter-react-native` | 用宿主注入的文件接口写 schema 2 的 `.xlog`。默认 5 MiB 分片、7 个日历日和 50 MiB 总量，显式维护时才把已关闭分片压成 `.xlogz`。 |
 
 SDK 默认用 NDJSON 短键表示结构化记录，也可以输出长键或带可读前缀的 hybrid 格式。业务数据可附在 `data` 中。宿主可以配置缓冲、相邻重复合并和脱敏规则。
 
-`1.0.0-beta.1` 的两个 npm 包支持 Node.js 16 及以上版本。Electron 项目同时使用 core 和 adapter 时，应对齐两个包的版本。浏览器接入走 `/pure`。React Native、WebView 和 Android 原生接入的边界见[跨平台说明](android.md)。
+`1.0.0-beta.1` 的 npm 包支持 Node.js 16 及以上版本。同一应用里的 core 和 adapter 使用同一版本。浏览器接入走 `/pure`。React Native 使用 `@xlogger/adapter-react-native`，它只依赖 pure。WebView 和 Android 原生接入的边界见[跨平台说明](android.md)。
 
 ## 在 Desktop 分析日志
 

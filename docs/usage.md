@@ -2,7 +2,7 @@
 
 本文按 `1.0.0-beta.1` 的 API 说明实际行为。npm 安装命令见下文；本地开发先在仓库根执行 `yarn install --frozen-lockfile && yarn build`。
 
-包名为 `@xlogger/core`、`@xlogger/adapter-electron`。SDK 运行要求 Node.js 16+，仓库开发及完整回归使用 Node.js 20+；浏览器入口不要求 Node.js。TypeScript 示例中的顶层 await 需要宿主项目启用相应 ESM 配置；包本身输出 CommonJS，也支持 Node.js ESM 具名导入。
+包名为 `@xlogger/core`、`@xlogger/adapter-electron`、`@xlogger/adapter-react-native`。SDK 运行要求 Node.js 16+，仓库开发及完整回归使用 Node.js 20+；浏览器和 React Native 入口不要求 Node.js。TypeScript 示例中的顶层 await 需要宿主项目启用相应 ESM 配置；包本身输出 CommonJS，也支持 Node.js ESM 具名导入。
 
 ## 目录
 
@@ -11,14 +11,15 @@
 3. [日志调用与数据](#日志调用与数据)
 4. [traceId](#traceid)
 5. [浏览器接入](#浏览器接入)
-6. [Electron 主进程](#electron-主进程)
-7. [Electron preload 与 renderer](#electron-preload-与-renderer)
-8. [子进程日志](#子进程日志)
-9. [配置参考](#配置参考)
-10. [格式与解析](#格式与解析)
-11. [刷盘与应用退出](#刷盘与应用退出)
-12. [序列化和脱敏](#序列化和脱敏)
-13. [常见问题](#常见问题)
+6. [React Native](#react-native)
+7. [Electron 主进程](#electron-主进程)
+8. [Electron preload 与 renderer](#electron-preload-与-renderer)
+9. [子进程日志](#子进程日志)
+10. [配置参考](#配置参考)
+11. [格式与解析](#格式与解析)
+12. [刷盘与应用退出](#刷盘与应用退出)
+13. [序列化和脱敏](#序列化和脱敏)
+14. [常见问题](#常见问题)
 
 Android 接入边界单独见 [Android 与跨平台复用](android.md)。发布操作见 [npm 发布](releasing.md)。
 
@@ -29,6 +30,7 @@ Android 接入边界单独见 [Android 与跨平台复用](android.md)。发布�
 | Node.js | `npm install @xlogger/core` | `@xlogger/core` | 由传入的 sink 决定 |
 | 浏览器 | `npm install @xlogger/core` | `@xlogger/core/pure` | 由传入的 sink 决定 |
 | Electron | `npm install @xlogger/adapter-electron` | `@xlogger/adapter-electron` | 主进程 hub 的 logDirectory |
+| React Native | `npm install @xlogger/adapter-react-native` | `@xlogger/adapter-react-native` | 宿主注入的 logDirectory 与 fs |
 
 adapter 会自动安装匹配版本的 core。业务代码如果也直接导入 core，建议显式将它列入自身 dependencies，并与 adapter 使用同一版本。
 
@@ -170,6 +172,31 @@ logger.info(event, msg, data?, traceId?)
 ```
 
 pure 也导出 `createLogBuffer`、`parseLineWithMeta` 和 `createTraceId`。浏览器本身没有 SDK 自动文件写入、自动上传、离线重传或页面关闭时的可靠投递；这些由宿主 sink 和生命周期策略决定。
+
+## React Native
+
+`@xlogger/adapter-react-native` 只用 `@xlogger/core/pure`。它不导入 `react-native`、文件系统库或 Node 内建模块。宿主传入目录，以及与 `@dr.pogodin/react-native-fs` 同形的 `mkdir`、`readDir`、`appendFile`、`unlink`、`moveFile`。
+
+```ts
+import * as RNFS from '@dr.pogodin/react-native-fs'
+import { createReactNativeLoggerHub } from '@xlogger/adapter-react-native'
+
+const hub = createReactNativeLoggerHub({
+  logDirectory: `${RNFS.DocumentDirectoryPath}/logs`,
+  fs: {
+    mkdir: (dir) => RNFS.mkdir(dir),
+    exists: RNFS.exists,
+    readDir: RNFS.readDir,
+    appendFile: RNFS.appendFile,
+    unlink: RNFS.unlink,
+    moveFile: RNFS.moveFile,
+  },
+})
+hub.getModuleLogger('APP', 'init').info('深链', { hasValue: '是' })
+await hub.flush()
+```
+
+同一模块和 scope 复用一个 logger。调用签名与浏览器 logger 相同，traceId 显式放在最后。默认短键 NDJSON、5 MiB 分片、7 个日历日和 50 MiB 总量。`flush()` 失败时保留批次并抛错。进入后台或导出前由宿主调用 `flush()`。只有 `runMaintenance({ compressOld: true })` 且宿主提供 `gzipFile` 时，才把已经关闭的分片压成 gzip `.xlogz`。业务包装、脱敏和加密 ZIP 留在应用里。包内示例见 [adapter-react-native/README.md](../packages/adapter-react-native/README.md)。
 
 ## Electron 主进程
 

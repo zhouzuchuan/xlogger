@@ -9,16 +9,6 @@
   dependencies:
     undici-types "~6.21.0"
 
-"@xlogger/adapter-electron@file:/Users/fezzc/opensource/xlogger/packages/adapter-electron":
-  version "1.0.0-beta.1"
-  resolved "file:packages/adapter-electron"
-  dependencies:
-    "@xlogger/core" "1.0.0-beta.1"
-
-"@xlogger/core@1.0.0-beta.1", "@xlogger/core@file:/Users/fezzc/opensource/xlogger/packages/core":
-  version "1.0.0-beta.1"
-  resolved "file:packages/core"
-
 typescript@^5.4.0:
   version "5.9.3"
   resolved "https://registry.npmjs.org/typescript/-/typescript-5.9.3.tgz"

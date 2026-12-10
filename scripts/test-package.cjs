@@ -14,7 +14,7 @@ const tsc = path.join(root, 'node_modules/typescript/bin/tsc')
 
 try {
   const tarballs = []
-  for (const directory of ['core', 'adapter-electron']) {
+  for (const directory of ['core', 'adapter-electron', 'adapter-react-native']) {
     const manifest = JSON.parse(fs.readFileSync(path.join(root, 'packages', directory, 'package.json'), 'utf8'))
     const output = execFileSync('npm', ['pack', path.join(root, 'packages', directory), '--json', '--silent'], {
       cwd: temporary, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'],
@@ -41,8 +41,8 @@ try {
     cwd: consumer, stdio: 'inherit',
   })
   const requireConsumer = createRequire(path.join(consumer, 'package.json'))
-  for (const directory of ['core', 'adapter-electron']) {
-    const name = directory === 'core' ? '@xlogger/core' : '@xlogger/adapter-electron'
+  for (const directory of ['core', 'adapter-electron', 'adapter-react-native']) {
+    const name = directory === 'core' ? '@xlogger/core' : `@xlogger/${directory}`
     assert.ok(fs.realpathSync(requireConsumer.resolve(name)).startsWith(consumer + path.sep), 'must load installed tarball')
   }
 
@@ -79,6 +79,37 @@ assert.equal(packed.m, 'INSTALLED')
 assert.equal(packed.module, undefined)
 assert.equal(fs.existsSync(path.join(logDirectory, formatLocalDate() + '.xlogz')), false)
 assert.equal(fs.existsSync(writtenPath + '.gz'), false)
+const { createReactNativeLoggerHub } = require('@xlogger/adapter-react-native')
+const rnDirectory = path.join(__dirname, 'rn-logs')
+const rnFs = {
+  async mkdir(dir) { fs.mkdirSync(dir, { recursive: true }) },
+  async exists(file) { return fs.existsSync(file) },
+  async readDir(dir) {
+    return fs.readdirSync(dir).map((name) => {
+      const filePath = path.join(dir, name)
+      const stat = fs.statSync(filePath)
+      return { name, path: filePath, size: stat.size, isFile: () => stat.isFile() }
+    })
+  },
+  async appendFile(file, contents, encoding) { fs.appendFileSync(file, contents, encoding || 'utf8') },
+  async unlink(file) { fs.unlinkSync(file) },
+  async moveFile(source, dest) { fs.renameSync(source, dest) },
+}
+const rnHub = createReactNativeLoggerHub({ logDirectory: rnDirectory, fs: rnFs, buffer: { flushIntervalMs: 60000 } })
+rnHub.getModuleLogger('APP', 'init').info('深链', { hasValue: '是' })
+rnHub.flush().then(() => {
+  const rnFile = fs.readdirSync(rnDirectory).find((name) => name.endsWith('.xlog'))
+  const rnLine = JSON.parse(fs.readFileSync(path.join(rnDirectory, rnFile), 'utf8'))
+  assert.equal(rnLine.v, 2)
+  assert.equal(rnLine.m, 'APP')
+  assert.equal(rnLine.sc, 'init')
+  assert.equal(rnLine.msg, '深链')
+  assert.equal(rnLine.d.hasValue, '是')
+  assert.equal(fs.readdirSync(rnDirectory).some((name) => name.endsWith('.xlogz')), false)
+}).catch((error) => {
+  console.error(error)
+  process.exit(1)
+})
 `)
   execFileSync(process.execPath, ['smoke.cjs'], { cwd: consumer, stdio: 'inherit' })
   fs.writeFileSync(path.join(consumer, 'smoke.mjs'), `
@@ -86,9 +117,11 @@ import assert from 'node:assert/strict'
 import { createLogger, XLOG_COMPRESSED_EXT } from '@xlogger/core'
 import { createBrowserLogger } from '@xlogger/core/pure'
 import { createElectronLoggerHub, XLOG_COMPRESSED_EXT as ADAPTER_XLOGZ } from '@xlogger/adapter-electron'
+import { createReactNativeLoggerHub } from '@xlogger/adapter-react-native'
 assert.equal(typeof createLogger, 'function')
 assert.equal(typeof createBrowserLogger, 'function')
 assert.equal(typeof createElectronLoggerHub, 'function')
+assert.equal(typeof createReactNativeLoggerHub, 'function')
 assert.equal(XLOG_COMPRESSED_EXT, '.xlogz')
 assert.equal(ADAPTER_XLOGZ, '.xlogz')
 `)
@@ -118,10 +151,30 @@ assert.equal(ADAPTER_XLOGZ, '.xlogz')
   assert.equal(typeof browser.createTraceId, 'function')
   assert.equal(browser.createTaskManager, undefined)
 
+  function loadAdapterModule(filename) {
+    if (modules.has(filename)) return modules.get(filename).exports
+    const adapterModule = { exports: {} }
+    modules.set(filename, adapterModule)
+    const localRequire = createRequire(filename)
+    const source = fs.readFileSync(filename, 'utf8')
+    const factory = vm.runInContext(`(function(require, module, exports) { ${source}\n})`, sandbox, { filename })
+    factory((request) => {
+      if (request === '@xlogger/core/pure') return browser
+      assert.ok(request.startsWith('.'), `react native adapter imports a platform module: ${request}`)
+      return loadAdapterModule(localRequire.resolve(request))
+    }, adapterModule, adapterModule.exports)
+    return adapterModule.exports
+  }
+  const rnAdapter = loadAdapterModule(requireConsumer.resolve('@xlogger/adapter-react-native'))
+  assert.equal(typeof rnAdapter.createReactNativeLoggerHub, 'function')
+  const adapterCore = createRequire(requireConsumer.resolve('@xlogger/adapter-react-native')).resolve('@xlogger/core/package.json')
+  assert.equal(JSON.parse(fs.readFileSync(adapterCore, 'utf8')).version, '1.0.0-beta.1')
+
   const types = `
 import { createLogger, createTraceId, type LogEntry, type ParsedLogEntry, XLOG_COMPRESSED_EXT } from '@xlogger/core'
 import { createBrowserLogger, parseLineWithMeta } from '@xlogger/core/pure'
 import { createElectronLoggerHub, type ParseLogFileNameOptions } from '@xlogger/adapter-electron'
+import { createReactNativeLoggerHub, type ReactNativeLogFs } from '@xlogger/adapter-react-native'
 const sink = (entry: LogEntry) => { console.log(entry.msg) }
 createLogger({ module: 'NODE' }, sink).withTrace((traceId: string) => {
   sink({ schemaVersion: 2, ts: 1, level: 'I', module: 'NODE', msg: traceId })
@@ -136,6 +189,15 @@ if (parsed) console.log(parsed.schemaVersion, parsed.spanId)
 const naming: ParseLogFileNameOptions = { filePrefix: '', fileExtension: '.xlog', compressedExtension: XLOG_COMPRESSED_EXT }
 createElectronLoggerHub({ logDirectory: './logs', ...naming }).getModuleLogger('UI').info('text')
 createElectronLoggerHub({ logDirectory: './logs' }).shutdownSync()
+const rnfs: ReactNativeLogFs = {
+  mkdir: async () => undefined,
+  exists: async () => false,
+  readDir: async () => [],
+  appendFile: async () => undefined,
+  unlink: async () => undefined,
+  moveFile: async () => undefined,
+}
+createReactNativeLoggerHub({ logDirectory: './logs', fs: rnfs }).getModuleLogger('APP', 'init').info('深链', { hasValue: '是' })
 `
   for (const extension of ['cts', 'mts']) {
     fs.writeFileSync(path.join(consumer, `consumer.${extension}`), types)
