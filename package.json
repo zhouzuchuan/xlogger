@@ -4,7 +4,6 @@
   "private": true,
   "description": "Loglens 日志 SDK workspace",
   "license": "MIT",
-  "packageManager": "yarn@1.22.22",
   "engines": {
     "node": ">=20"
   },
@@ -14,8 +13,8 @@
   "scripts": {
     "clean": "node -e \"for (const pkg of ['core', 'adapter-electron']) require('node:fs').rmSync('packages/' + pkg + '/dist', { recursive: true, force: true })\"",
     "build": "yarn workspace @xlogger/core build && yarn workspace @xlogger/adapter-electron build",
-    "typecheck": "yarn workspace @xlogger/core build && yarn workspaces run typecheck",
-    "test": "yarn build && yarn workspaces run test",
+    "typecheck": "yarn workspace @xlogger/core build && yarn workspaces foreach -A run typecheck",
+    "test": "yarn build && yarn workspaces foreach -A run test",
     "test:package": "node scripts/test-package.cjs",
     "check": "yarn typecheck && yarn test && yarn test:package",
     "pack:dry-run": "yarn build && npm pack --dry-run --workspace @xlogger/core --workspace @xlogger/adapter-electron"

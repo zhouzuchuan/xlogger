@@ -10,18 +10,39 @@
   },
   "homepage": "https://github.com/zhouzuchuan/loglens#readme",
   "bugs": "https://github.com/zhouzuchuan/loglens/issues",
-  "keywords": ["logging", "structured-logging", "tracing", "browser", "electron"],
-  "engines": { "node": ">=16" },
-  "publishConfig": { "access": "public", "registry": "https://registry.npmjs.org/" },
+  "keywords": [
+    "logging",
+    "structured-logging",
+    "tracing",
+    "browser",
+    "electron"
+  ],
+  "engines": {
+    "node": ">=16"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "type": "commonjs",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
-    "./pure": { "types": "./dist/pure.d.ts", "default": "./dist/pure.js" },
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./pure": {
+      "types": "./dist/pure.d.ts",
+      "default": "./dist/pure.js"
+    },
     "./package.json": "./package.json"
   },
-  "files": ["dist", "pure.js", "pure.d.ts"],
+  "files": [
+    "dist",
+    "pure.js",
+    "pure.d.ts"
+  ],
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",

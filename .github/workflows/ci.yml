@@ -18,10 +18,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
-          cache: yarn
       - run: corepack enable
-      - run: corepack prepare yarn@1.22.22 --activate
-      - run: yarn install --frozen-lockfile
+      - run: corepack prepare yarn@stable --activate
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: yarn
+      - run: yarn install --immutable
       - run: yarn run check
 
   runtime-compatibility:
@@ -35,10 +38,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: yarn
       - run: corepack enable
-      - run: corepack prepare yarn@1.22.22 --activate
-      - run: yarn install --frozen-lockfile
+      - run: corepack prepare yarn@stable --activate
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: yarn
+      - run: yarn install --immutable
       - run: yarn build
       - uses: actions/setup-node@v4
         with:
