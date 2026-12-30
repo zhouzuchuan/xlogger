@@ -1,6 +1,6 @@
 # Android 与跨平台复用
 
-目前 Loglens 只有 JavaScript / TypeScript SDK 和 Electron 适配层，没有 Android 原生 SDK，也没有在 React Native 或 Android WebView 中执行过验证。下面说明可以复用的边界和后续实现路线，不表示这些平台已支持。
+目前 SDK 有 JavaScript / TypeScript 核心、Electron 适配层和 React Native 适配层，没有 Android 原生 SDK。React Native 适配层在 JS 里通过宿主注入的文件接口写日志，不包含原生模块。下面的原生和 WebView 路线仍未实现。
 
 ## 是否必须重写
 
@@ -8,8 +8,8 @@
 
 | 应用形态 | 当前 TS 实现的复用范围 | 仍需实现和验证 |
 | --- | --- | --- |
-| Kotlin / Java 原生应用 | 复用协议、字段、阶段语义、日志样例和解析工具；不直接复用 npm 代码 | 原生日志 API、序列化、缓冲、任务、调用链、文件和生命周期 |
-| React Native 的 JS 代码 | 可以评估复用 @xlogger/core/pure 的日志、格式、缓冲、显式任务上下文 | Metro / JS 引擎兼容性、原生文件桥接、生命周期、原生侧日志 |
+| Kotlin / Java 原生应用 | 复用 v2 协议、字段、日志样例和解析工具；不直接复用 npm 代码 | 原生日志 API、序列化、缓冲、traceId、文件和生命周期 |
+| React Native 的 JS 代码 | `@xlogger/adapter-react-native` 复用 pure 的日志、格式、缓冲和显式 traceId，并由宿主注入已有文件接口 | 目标应用自己的 Metro / Hermes 打包、真机落盘和前后台 flush |
 | Android WebView 中的页面 | 可以评估在打包后的页面中复用 /pure | WebView JS 兼容性、受限桥接、文件写入、应用生命周期 |
 | Flutter 的 Dart 业务 | 复用协议和语义；Dart 不直接导入该 npm SDK | Dart 实现或平台插件，以及原生写入部分 |
 
@@ -21,48 +21,47 @@ React Native 和 WebView 已有 JS 环境，因而可尝试复用 pure；pure �
 
 ### 统一日志协议
 
-原生 SDK 也输出相同 NDJSON 记录，既有解析器和查看器就能继续读取基础日志。首版建议采用长字段，先把一致性验证清楚，再增加短键和 hybrid。
+原生 SDK 也输出相同 NDJSON 记录，既有解析器和查看器就能继续读取基础日志。`1.0.0-beta.1` 起新日志使用 Schema v2 的 9 个字段。原生首版可以用长字段，确认一致后再使用短键和 hybrid。
 
 ```json
-{"schemaVersion":1,"ts":1700000000000,"level":"I","module":"NET","scope":"api","event":"loadUsers","msg":"结束","traceId":"request-42","spanId":"span-1","durationMs":25,"taskPhase":"end","data":{"marks":[{"text":"响应返回","offsetMs":20}]}}
+{"schemaVersion":2,"ts":1700000000000,"level":"I","module":"NET","scope":"api","event":"loadUsers","msg":"结束","traceId":"request-42","data":{"count":2}}
 ```
 
 需要保持的含义：
 
-- ts 使用 Unix 毫秒；durationMs 和 mark.offsetMs 使用毫秒。原生实现可以用单调时钟计算耗时，再保持相同输出单位。
+- ts 使用 Unix 毫秒。
 - 级别为 I / W / E，module 自由命名；event 与 scope 可选，不制造占位事件。
-- 原始任务 key 放 event，任务阶段只放 taskPhase；不添加 .end 等后缀。
-- 正常短任务聚合输出一条记录；marks 中 offsetMs 相对任务开始。
-- traceId / spanId / parentSpanId 保持相同关联语义；不要求不同语言使用同一 ID 生成算法，但需避免冲突。
-- owner 当前主要表示 Electron 数值窗口来源。Android 没有对应含义时应省略，不要随意改成线程名或另一种字符串字段。
+- 同一次操作用一个 `traceId` 关联。相邻重复日志合并时，v2 短键 `at` 保存各次发生的时间，长键为 `occurredAt`。
+- 不要求不同语言使用同一 ID 生成算法，但需避免冲突。traceId 建议使用 32 位十六进制或宿主已有的请求 id。
 - msg 和 data 保持 JSON 单行编码。Throwable、循环对象、长字符串等用明确且可测试的规则转换，不直接序列化整个原生运行时对象。
 
-### 统一任务语义与工具
+### 调用链
 
-自动 / 手动任务、mark 分段、重复业务 ID、未完成补记等可以采用同一份行为约定。Kotlin 协程切换线程时不能简单照搬 Node AsyncLocalStorage 或仅靠 ThreadLocal；应先选择显式上下文，或实现适合协程的上下文传递。
+同一次操作用一个 traceId 关联。Kotlin 协程切换线程时不能简单照搬 Node AsyncLocalStorage 或仅靠 ThreadLocal；应先选择显式传递 traceId，或实现适合协程的上下文。
 
-解析器可以复用，调用树也能基于统一 trace/span 字段展示。Android tombstone、ANR 和原生崩溃报告有不同生命周期和文件格式，现有 Electron dump 关联功能仍需单独适配。
+Android tombstone、ANR 和原生崩溃报告有不同生命周期和文件格式，现有 Electron dump 关联功能仍需单独适配。
 
-适合共用的验证样例包括：完整与短键 NDJSON、多行消息、嵌套 data、成功 / 失败任务、marks 耗时、未完成任务和重复日志合并。这些是后续实现时的验收输入，不必现在为未启动的平台新增框架或预留模块。
+适合共用的验证样例包括：v2 长短键 NDJSON、v1 历史行、多行消息、嵌套 data、带 traceId 的记录和重复日志合并。这些是后续实现时的验收输入，不必现在为未启动的平台新增框架或预留模块。
 
 ## 两条实际接入路线
 
 ### 原生 Kotlin / Java 应用
 
-后续单独做一个 Android library，通过 Gradle / Maven 体系分发，而不是期待 Android 原生工程安装 npm 包。可以保留相近的 info / warn / error / task / startTask 使用概念，但类型、协程、文件写入和线程调度都用原生实现。
+后续单独做一个 Android library，通过 Gradle / Maven 体系分发，而不是期待 Android 原生工程安装 npm 包。可以保留相近的 info / warn / error 和 traceId 用法，但类型、协程、文件写入和线程调度都用原生实现。
 
-首版可以先完成“记录模型 + NDJSON + 基础日志 + 文件写入 + 任务标记”，用同样样例验证既有查看器能读。确认有需求后再补压缩、轮转、多进程和崩溃接线，不要求一次复刻 Electron 的所有 API。
+首版可以先完成“记录模型 + NDJSON + 基础日志 + 文件写入 + traceId”，用同样样例验证既有查看器能读。确认有需求后再补压缩、轮转、多进程和崩溃接线，不要求一次复刻 Electron 的所有 API。
 
 Android 的 Logcat 可作为附加输出，但仅输出到 Logcat 不等于实现了文件留存、上传或任务恢复。应用后台和进程终止策略也不能照搬 Electron 的 will-quit；需要按 Android 实际生命周期设计定期写入与恢复策略。
 
 ### React Native / WebView 的 JS 业务
 
-先用 pure 生成记录，把 sink 接到宿主已经提供的原生文件或传输通道：
+React Native 业务使用 `@xlogger/adapter-react-native`，由宿主提供文件接口，并在进入后台时运行 `flush()`。调用示例及可选压缩见 [React Native 接入](usage.md#react-native)。
+
+WebView 页面仍只评估 `@xlogger/core/pure`。页面里没有适配层的文件 hub：
 
 ```ts
 import { createBrowserLogger, formatLine } from '@xlogger/core/pure'
 
-// appendLine 是宿主实现的桥接接口，不是本 SDK 已提供的 API。
 declare const appendLine: (line: string) => void
 
 const logger = createBrowserLogger(
@@ -72,12 +71,12 @@ const logger = createBrowserLogger(
 logger.info('页面打开', { name: 'home' })
 ```
 
-这只是接口边界示意，不是已经可运行的 Android 示例。桥接 API、线程、原生存储路径、投递确认、错误和生命周期都要实现；如果桥接是异步的，还要定义队列和刷盘语义。JS 侧任务仍显式传递 context。
+`appendLine` 仍是页面宿主自己的桥，不是 SDK 已提供的 WebView API。JS 侧把 traceId 显式传给 info / warn / error。
 
 原生 Kotlin 业务的日志不会自动被 JS logger 捕获。需要收集原生代码日志时，仍要有原生生产端，或将受控的原生事件转发给 JS；应根据稳定性、启动时机和 JS 引擎不可用时的行为选择。
 
 ## 当前工程应如何准备
 
-现在保留 pure 与平台 adapter 的边界，稳定日志协议和行为测试即可。等 Android 的真实技术栈确定后再选择原生 SDK或 JS 桥接。无须为未来复用将当前日志核心重写为 C++，也无须预先创建空的 adapter-android 包。
+现在保留 pure 与平台 adapter 的边界。React Native 落盘走 `@xlogger/adapter-react-native`。等 Android 原生技术栈确定后再做原生 SDK。无须为未来复用将当前日志核心重写为 C++，也无须预先创建空的 adapter-android 包。
 
-平台能力依据：[Android WebView 与 JavaScript](https://developer.android.com/develop/ui/views/layout/webapps/webview)、[React Native 原生模块](https://reactnative.dev/docs/native-platform)、[Android Log API](https://developer.android.com/reference/android/util/Log)。本文关于 Loglens 复用范围的判断来自当前源码与这些运行环境的差异，移动端兼容性尚待实际验证。
+移动端兼容性仍需在目标环境验证。[Android WebView 与 JavaScript](https://developer.android.com/develop/ui/views/layout/webapps/webview) · [React Native 原生模块](https://reactnative.dev/docs/native-platform) · [Android Log API](https://developer.android.com/reference/android/util/Log)

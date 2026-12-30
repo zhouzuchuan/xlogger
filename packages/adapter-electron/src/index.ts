@@ -2,10 +2,8 @@
  * Electron 适配层。
  *
  * 主进程创建 hub，渲染进程用 preload logger 经 IPC 写入，worker 用 process.send 转发。
- * 三者落在同一份文件流上。本包不直接依赖 electron。
- *
- * flush / flushSync 只负责缓冲区。未完成任务要显式 flushActiveTasks，
- * 或在退出时调用 shutdownSync。
+ * 三者落在同一份文件流上。traceId 由调用方显式带上，主进程原样写入 LogEntry。
+ * 本包不直接依赖 electron。
  */
 import { CreateLoggerOptions, Logger } from '@xlogger/core'
 import { ElectronLoggerHubOptions, createElectronLoggerHub } from './hub'
@@ -45,8 +43,6 @@ export type {
   PreloadLogger,
   PreloadLoggerOptions,
   PreloadLogControls,
-  PreloadTaskHandle,
-  PreloadTaskOptions,
   RendererLogMessage,
   WorkerLogger,
   WorkerLogMessage,
@@ -56,8 +52,8 @@ export { writeLastExitState, logLastExitStateOnStart, handleRenderProcessGone } 
 export type { LastExitState, LastExitStateOptions, RenderProcessGoneDetails, CrashHandlerOptions } from './crash'
 
 export {
-  flushAllActiveTasks,
-  createTaskManager,
+  createTraceId,
+  CURRENT_SCHEMA_VERSION,
   XLOG_FILE_EXT,
   XLOG_GZ_EXT,
   XLOG_COMPRESSED_EXT,
@@ -65,11 +61,14 @@ export {
   isXLogFileName,
 } from '@xlogger/core'
 export type {
-  FlushTasksOptions,
-  TaskManager,
   LogEntry,
+  ParsedLogEntry,
+  LogEntryV1,
+  LogEntryV2,
+  TaskPhase,
   LineFormat,
   LogLevel,
+  MergeInfo,
 } from '@xlogger/core'
 
 export interface CreateElectronLoggerOptions extends ElectronLoggerHubOptions, CreateLoggerOptions {}
@@ -78,6 +77,6 @@ export interface CreateElectronLoggerOptions extends ElectronLoggerHubOptions, C
  * 单模块快捷入口。需要多模块或跨进程共用一份文件流时，请改用 createElectronLoggerHub。
  */
 export function createElectronLogger(options: CreateElectronLoggerOptions): Logger {
-  const { module, owner, scope, ...hubOptions } = options
-  return createElectronLoggerHub(hubOptions).createLogger({ module, owner, scope })
+  const { module, scope, ...hubOptions } = options
+  return createElectronLoggerHub(hubOptions).createLogger({ module, scope })
 }

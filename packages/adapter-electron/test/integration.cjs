@@ -37,7 +37,8 @@ function readEntries(dir) {
     const text = fs.readFileSync(path.join(dir, name), 'utf8')
     for (const line of text.split('\n')) {
       if (!line.trim()) continue
-      entries.push(JSON.parse(line))
+      const parsed = core.parseLine(line)
+      if (parsed) entries.push(parsed)
     }
   }
   return entries
@@ -107,79 +108,34 @@ function createIpc(senderId) {
   return { ipcMain, ipcRenderer }
 }
 
-async function testFlushDoesNotEndTasks(root) {
+async function testFlushAndShutdown(root) {
   const dir = path.join(root, 'flush')
+  const otherDir = path.join(root, 'flush-other')
   const hub = createElectronLoggerHub({ logDirectory: dir, format: 'ndjson' })
-  const other = createElectronLoggerHub({ logDirectory: path.join(root, 'flush-other'), format: 'ndjson' })
+  const other = createElectronLoggerHub({ logDirectory: otherDir, format: 'ndjson' })
   const appLogger = hub.createLogger({ module: 'APP' })
-  const otherLogger = other.createLogger({ module: 'OTHER' })
+  other.createLogger({ module: 'OTHER' }).info('boot', 'two')
 
-  let releaseJob
-  const job = appLogger.task(
-    'job',
-    async (mark) => {
-      mark('mid')
-      await new Promise((resolve) => {
-        releaseJob = resolve
-      })
-      return 'done'
-    },
-    { id: 'job1', owner: 9 }
-  )
-
-  let releaseOther
-  const otherJob = otherLogger.task('other', async () => {
-    await new Promise((resolve) => {
-      releaseOther = resolve
-    })
-  })
-
-  await new Promise((resolve) => setImmediate(resolve))
-  assert.equal(hub.taskManager.getActiveTaskCount(), 1)
-  assert.equal(other.taskManager.getActiveTaskCount(), 1)
-  assert.equal(core.getActiveTaskCount(), 0)
-  assert.notEqual(hub.taskManager, other.taskManager)
-  assert.notEqual(hub.taskManager, core.getDefaultTaskManager())
-
+  appLogger.info('boot', 'one')
   hub.flushSync()
   await hub.flush()
-  assert.equal(hub.taskManager.getActiveTaskCount(), 1)
-  assert.equal(readEntries(dir).some((entry) => String(entry.msg).includes('未完成')), false)
+  const first = readEntries(dir).find((entry) => entry.msg === 'one')
+  assert.equal(first.module, 'APP')
+  assert.equal(first.schemaVersion, 2)
+  assert.equal(first.owner, undefined)
+  assert.equal(readEntries(otherDir).length, 0)
 
-  const flushed = hub.flushActiveTasks('显式补记')
-  assert.equal(flushed, 1)
-  assert.equal(hub.taskManager.getActiveTaskCount(), 0)
-  assert.equal(other.taskManager.getActiveTaskCount(), 1)
-  hub.flushSync()
-  const incomplete = readEntries(dir).find((entry) => entry.event === 'job' && entry.taskPhase === 'incomplete')
-  assert.ok(incomplete)
-  assert.equal(incomplete.taskPhase, 'incomplete')
-  assert.match(incomplete.msg, /未完成\(显式补记\)/)
-  assert.equal(other.taskManager.getActiveTaskCount(), 1)
+  other.shutdownSync()
+  assert.equal(readEntries(otherDir)[0].msg, 'two')
 
-  let releaseBye
-  const bye = appLogger.task('bye', async () => {
-    await new Promise((resolve) => {
-      releaseBye = resolve
-    })
+  appLogger.withTraceId('flush-trace', () => {
+    appLogger.info('boot', 'three')
   })
-  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(readEntries(dir).some((entry) => entry.msg === 'three'), false)
   hub.shutdownSync()
-  assert.equal(hub.taskManager.getActiveTaskCount(), 0)
-  const shutdownLine = readEntries(dir).find((entry) => entry.event === 'bye' && entry.taskPhase === 'incomplete')
-  assert.ok(shutdownLine)
-  assert.match(shutdownLine.msg, /未完成\(应用退出\)/)
-  assert.equal(other.taskManager.getActiveTaskCount(), 1)
-
-  releaseJob()
-  releaseBye()
-  releaseOther()
-  await job
-  await bye
-  await otherJob
-  hub.flushSync()
-  other.flushActiveTasks('收尾')
-  other.flushSync()
+  const third = readEntries(dir).find((entry) => entry.msg === 'three')
+  assert.equal(third.traceId, 'flush-trace')
+  assert.equal(hub.taskManager, undefined)
 }
 
 async function testIpc(root) {
@@ -188,7 +144,7 @@ async function testIpc(root) {
   const hub = createElectronLoggerHub({
     logDirectory: dir,
     format: 'ndjson',
-    sanitize: (entry) => ({ ...entry, msg: entry.msg.replace(/token/g, '***'), sanitized: entry.msg.includes('token') }),
+    sanitize: (entry) => ({ ...entry, msg: entry.msg.replace(/token/g, '***') }),
     onEmit: (entry) => seen.push(entry.msg),
   })
   const ipc = createIpc(42)
@@ -201,18 +157,34 @@ async function testIpc(root) {
   assert.equal(controls.getRealtime(), false)
   assert.equal(await ipc.ipcRenderer.invoke(LOGGER_IPC_CHANNELS.control, { action: 'getEnabled' }), true)
 
-  preload.info('click', 'ok', { a: 1 })
+  preload.info('click', 'ok', { a: 1 }, 'trace-renderer')
   preload.warn('click', 'careful')
   preload.error('click', 'bad token')
+  let traced
+  preload.withTrace((traceId) => {
+    traced = traceId
+    preload.warn('bound', 'inside', undefined, traceId)
+  })
+  preload.withTraceId('dump-9', (traceId) => {
+    preload.error('crash.bound', 'boom', { dumpId: traceId }, traceId)
+  })
   hub.flushSync()
   const plain = readEntries(dir)
-  assert.equal(plain[0].owner, 42)
+  assert.equal(plain[0].owner, undefined)
+  assert.equal(plain[0].schemaVersion, 2)
+  assert.equal(plain[0].traceId, 'trace-renderer')
   assert.equal(plain[0].module, 'UI')
   assert.equal(plain[0].event, 'click')
   assert.equal(plain[0].level, 'I')
   assert.equal(plain[0].data.a, 1)
-  assert.equal(plain.find((entry) => entry.level === 'E').msg, 'bad ***')
+  assert.equal(plain.find((entry) => entry.level === 'E' && entry.event === 'click').msg, 'bad ***')
   assert.ok(seen.includes('bad ***'))
+  const bound = plain.find((entry) => entry.msg === 'inside')
+  assert.equal(bound.traceId, traced)
+  assert.match(traced, /^[0-9a-f]{32}$/)
+  const dump = plain.find((entry) => entry.event === 'crash.bound')
+  assert.equal(dump.traceId, 'dump-9')
+  assert.equal(dump.data.dumpId, 'dump-9')
 
   ipc.ipcRenderer.send(LOGGER_IPC_CHANNELS.log, {
     schemaVersion: 1,
@@ -226,91 +198,31 @@ async function testIpc(root) {
   renderer.info('legacy', 'still-works')
   hub.flushSync()
   const forwarded = readEntries(dir)
-  assert.equal(forwarded.find((entry) => entry.event === 'ping').owner, 42)
-  assert.equal(forwarded.find((entry) => entry.event === 'legacy').owner, 42)
-  assert.equal(forwarded.find((entry) => entry.event === 'legacy').module, 'OLD')
+  const ping = forwarded.find((entry) => entry.event === 'ping')
+  assert.equal(ping.owner, undefined)
+  assert.equal(ping.schemaVersion, 2)
+  assert.equal(ping.level, 'W')
+  const legacy = forwarded.find((entry) => entry.event === 'legacy')
+  assert.equal(legacy.owner, undefined)
+  assert.equal(legacy.module, 'OLD')
+  assert.equal(legacy.schemaVersion, 2)
 
-  // 常规缓冲模式（realtime=false）：主进程任务表合并为 1 行，并保留 scope
+  renderer.withTraceId('legacy-trace', () => {
+    renderer.info('legacy.trace', 'from-renderer-logger')
+  })
+  hub.flushSync()
+  const legacyTrace = readEntries(dir).find((entry) => entry.event === 'legacy.trace')
+  assert.equal(legacyTrace.traceId, 'legacy-trace')
+  assert.equal(legacyTrace.module, 'OLD')
+
   assert.equal(hub.getRealtime(), false)
-  const taskResult = await preload.task(
-    'load',
-    async (mark) => {
-      mark('fetched', { n: 1 })
-      return 7
-    },
-    { id: 't1', tag: 'page' }
-  )
-  assert.equal(taskResult, 7)
-  hub.flushSync()
-  const merged = readEntries(dir).find((entry) => entry.event === 'load' && entry.taskPhase === 'end')
-  assert.ok(merged)
-  assert.equal(merged.owner, 42)
-  assert.equal(merged.scope, 'UI')
-  assert.equal(merged.taskPhase, 'end')
-  assert.equal(merged.data.marks[0].text, 'fetched')
-  assert.equal(merged.data.marks[0].data.n, 1)
-  assert.equal(merged.data.id, 't1')
-  assert.equal(merged.data.tag, 'page')
-  assert.equal(readEntries(dir).filter((entry) => entry.event === 'load').length, 1)
-
-  const handle = preload.startTask('nav', { id: 'c1' })
-  handle.mark('click')
-  const crashed = hub.flushActiveTasks('进程崩溃', { owner: 42, level: 'error' })
-  assert.equal(crashed, 1)
-  assert.equal(hub.taskManager.getActiveTaskCount(), 0)
-  hub.flushSync()
-  const crashLine = readEntries(dir).find((entry) => entry.event === 'nav' && entry.taskPhase === 'incomplete')
-  assert.ok(crashLine)
-  assert.equal(crashLine.level, 'E')
-  assert.equal(crashLine.owner, 42)
-  assert.equal(crashLine.scope, 'UI')
-  assert.match(crashLine.msg, /未完成\(进程崩溃\)/)
-
-  ipc.ipcRenderer.send(LOGGER_IPC_CHANNELS.taskMark, {
-    module: 'UI',
-    scope: 'UI',
-    id: 'missing',
-    key: 'orphan',
-    text: 'kept',
-  })
-  ipc.ipcRenderer.send(LOGGER_IPC_CHANNELS.taskEnd, {
-    module: 'UI',
-    scope: 'UI',
-    id: 'missing-end',
-    key: 'orphan',
-    error: { message: 'boom' },
-  })
-  hub.flushSync()
-  const fallback = readEntries(dir)
-  const orphanMark = fallback.find((entry) => entry.msg === 'kept')
-  assert.ok(orphanMark)
-  assert.equal(orphanMark.event, undefined)
-  assert.equal(orphanMark.scope, 'UI')
-  assert.equal(orphanMark.data.id, 'missing')
-  const orphanFailed = fallback.find((entry) => typeof entry.msg === 'string' && entry.msg.includes('boom'))
-  assert.ok(orphanFailed)
-  assert.equal(orphanFailed.event, undefined)
-  assert.equal(orphanFailed.scope, 'UI')
-  assert.equal(orphanFailed.level, 'E')
-
-  // 实时写入模式（realtime=true）：降级为逐行即时落盘，不缓存合并
+  assert.equal(LOGGER_IPC_CHANNELS.taskStart, undefined)
   assert.equal(controls.setRealtime(true), true)
   assert.equal(hub.getRealtime(), true)
-  await preload.task(
-    'slow',
-    async (mark) => {
-      mark('a')
-      mark('b')
-    },
-    { id: 'd1' }
-  )
-  const degraded = readEntries(dir).filter((entry) => entry.event === 'slow')
-  assert.deepEqual(
-    degraded.map((entry) => entry.msg),
-    ['开始', 'a', 'b', '结束']
-  )
-  assert.equal(degraded.every((entry) => entry.taskPhase === undefined), true)
-  assert.equal(degraded.every((entry) => entry.owner === 42), true)
+  preload.info('slow', 'still-one-line', { n: 1 }, 'rt-trace')
+  const realtime = readEntries(dir).find((entry) => entry.msg === 'still-one-line')
+  assert.equal(realtime.traceId, 'rt-trace')
+  assert.equal(realtime.scope, 'UI')
   assert.equal(controls.setRealtime(false), false)
 
   const beforeDisable = JSON.stringify(readEntries(dir))
@@ -318,14 +230,7 @@ async function testIpc(root) {
   assert.equal(controls.setEnabled(false), false)
   assert.equal(controls.getEnabled(), false)
   assert.equal(hub.getEnabled(), false)
-  let ran = false
-  const skipped = await preload.task('hidden-task', async () => {
-    ran = true
-    return 1
-  })
-  assert.equal(ran, true)
-  assert.equal(skipped, 1)
-  preload.info('hidden', 'nope')
+  preload.info('hidden', 'nope', undefined, 'hidden-trace')
   hub.flushSync()
   assert.equal(JSON.stringify(readEntries(dir)), beforeDisable)
   assert.equal(seen.length, seenBeforeDisable)
@@ -344,18 +249,29 @@ async function testWorker(root) {
   const child = new EventEmitter()
   const detach = hub.attachWorker(child)
   const workerLogger = createWorkerLogger((message) => child.emit('message', message), { module: 'JOB', scope: 'batch' })
-  workerLogger.info('boot', 'started', { pid: 7 })
+  workerLogger.info('boot', 'started', { pid: 7 }, 'worker-trace')
   workerLogger.warn('boot', 'slow')
-  workerLogger.error('boot', 'failed')
+  let nested
+  workerLogger.withTrace((traceId) => {
+    nested = traceId
+    workerLogger.warn('linked', 'from-trace', undefined, traceId)
+  })
+  workerLogger.withTraceId('job-fixed', (traceId) => {
+    workerLogger.error('boot', 'failed', { id: traceId }, traceId)
+  })
   child.emit('message', { hello: 'ignore me' })
   child.emit('message', null)
   const entries = readEntries(dir)
-  assert.equal(entries.filter((entry) => entry.module === 'JOB').length, 3)
+  assert.equal(entries.filter((entry) => entry.module === 'JOB').length, 4)
   assert.equal(entries[0].event, 'boot')
   assert.equal(entries[0].scope, 'batch')
   assert.equal(entries[0].msg, 'started')
   assert.equal(entries[0].data.pid, 7)
-  assert.equal(entries[2].level, 'E')
+  assert.equal(entries[0].traceId, 'worker-trace')
+  assert.equal(entries.find((entry) => entry.event === 'linked').traceId, nested)
+  assert.match(nested, /^[0-9a-f]{32}$/)
+  assert.equal(entries[3].level, 'E')
+  assert.equal(entries[3].traceId, 'job-fixed')
 
   detach()
   workerLogger.info('boot', 'after-unbind')
@@ -526,8 +442,11 @@ async function testFreeText(root) {
     .trim()
     .split('\n')
     .map((line) => JSON.parse(line))
+  assert.equal(raw[0].v, 2)
   assert.equal(raw[0].m, 'UI')
   assert.equal(raw[0].sc, 'window')
+  assert.equal(raw[0].d.windowName, 'IM视图')
+  assert.equal(raw[0].data, undefined)
   assert.equal('e' in raw[0], false)
   assert.equal(raw[0].event, undefined)
   assert.equal(raw[0].msg, '页面开始加载')
@@ -825,44 +744,56 @@ async function testCrashAndFormat(root) {
   logLastExitStateOnStart(customLogger, customDir, { stateLabels: { clean: '自定义正常' } })
   assert.equal(readEntries(customDir).find((entry) => entry.event === 'lastExit.state').msg, '自定义正常')
 
-  const handle = crashLogger.startTask('render', { id: 'r1', owner: 3 })
-  handle.mark('paint')
-  handleRenderProcessGone(crashLogger, { reason: 'crashed', exitCode: 5, owner: 3 }, { logDirectory: dir, hub, getLastCrashReportId: () => 'dump-1' })
+  handleRenderProcessGone(crashLogger, { reason: 'crashed', exitCode: 5 }, { logDirectory: dir, getLastCrashReportId: () => 'dump-1' })
   hub.flushSync()
-  assert.equal(hub.taskManager.getActiveTaskCount(), 0)
-  const incomplete = readEntries(dir).find((entry) => entry.event === 'render' && entry.taskPhase === 'incomplete')
-  assert.ok(incomplete)
-  assert.equal(incomplete.level, 'E')
-  assert.equal(incomplete.owner, 3)
-  assert.match(incomplete.msg, /未完成\(进程崩溃 crashed\)/)
   const detected = readEntries(dir).find((entry) => entry.event === 'crash.detected')
   assert.equal(detected.traceId, 'dump-1')
   assert.equal(detected.data.exitCode, 5)
+  assert.equal(detected.data.dumpId, 'dump-1')
+  assert.equal(detected.spanId, undefined)
+  assert.equal(detected.owner, undefined)
   assert.equal(fs.readFileSync(path.join(dir, 'last-exit-state'), 'utf8'), 'exception-restart')
 
-  const globalHub = createElectronLoggerHub({ logDirectory: path.join(root, 'global-crash'), format: 'ndjson' })
-  const globalLogger = globalHub.createLogger({ module: 'CRASH' })
-  const outside = core.getDefaultTaskManager()
-  const outsideHandle = outside.startManualTask('stray', {
-    id: 's1',
-    owner: 8,
-    scope: 'CRASH',
-    emit: () => {},
-  })
-  outsideHandle.mark('x')
-  const before = outside.getActiveTaskCount()
-  handleRenderProcessGone(globalLogger, { reason: 'gone', owner: 3 }, { logDirectory: path.join(root, 'global-crash'), hub: globalHub })
-  assert.equal(outside.getActiveTaskCount(), before)
-  outside.flushActiveTasks('清理测试')
+  const generatedDir = path.join(root, 'crash-generated')
+  const generatedHub = createElectronLoggerHub({ logDirectory: generatedDir, format: 'ndjson', realtime: true })
+  const generatedLogger = generatedHub.createLogger({ module: 'CRASH' })
+  handleRenderProcessGone(generatedLogger, { reason: 'gone' }, { logDirectory: generatedDir })
+  const generated = readEntries(generatedDir).find((entry) => entry.event === 'crash.detected')
+  assert.equal(generated.traceId, generated.data.dumpId)
+  assert.match(generated.traceId, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
 
   const shortDir = path.join(root, 'short')
   const shortHub = createElectronLoggerHub({ logDirectory: shortDir, format: 'ndjson', shortKeys: true, realtime: true })
   shortHub.createLogger({ module: 'NET' }).info('up', 'ok')
   const raw = fs.readFileSync(path.join(shortDir, `${formatLocalDate()}.xlog`), 'utf8').trim()
   const shortEntry = JSON.parse(raw)
+  assert.equal(shortEntry.v, 2)
   assert.equal(shortEntry.m, 'NET')
   assert.equal(shortEntry.module, undefined)
   assert.equal(shortEntry.msg, 'ok')
+
+  const defaultDir = path.join(root, 'default-short')
+  const defaultHub = createElectronLoggerHub({ logDirectory: defaultDir, format: 'ndjson', realtime: true })
+  defaultHub.createLogger({ module: 'NET', scope: 'api' }).info('up', 'default-short', { n: 1 })
+  const defaultRaw = JSON.parse(fs.readFileSync(path.join(defaultDir, `${formatLocalDate()}.xlog`), 'utf8').trim())
+  assert.equal(defaultRaw.v, 2)
+  assert.equal(defaultRaw.m, 'NET')
+  assert.equal(defaultRaw.sc, 'api')
+  assert.equal(defaultRaw.e, 'up')
+  assert.equal(defaultRaw.d.n, 1)
+  assert.equal(defaultRaw.module, undefined)
+  assert.equal(defaultRaw.data, undefined)
+
+  const longDir = path.join(root, 'long-keys')
+  const longHub = createElectronLoggerHub({ logDirectory: longDir, format: 'ndjson', shortKeys: false, realtime: true })
+  longHub.createLogger({ module: 'NET' }).info('up', 'long-keys', { n: 2 })
+  const longRaw = JSON.parse(fs.readFileSync(path.join(longDir, `${formatLocalDate()}.xlog`), 'utf8').trim())
+  assert.equal(longRaw.schemaVersion, 2)
+  assert.equal(longRaw.module, 'NET')
+  assert.equal(longRaw.event, 'up')
+  assert.equal(longRaw.data.n, 2)
+  assert.equal(longRaw.v, undefined)
+  assert.equal(longRaw.d, undefined)
 
   const rollDir = path.join(root, 'roll')
   const rollHub = createElectronLoggerHub({
@@ -938,7 +869,7 @@ async function testCrashAndFormat(root) {
 async function main() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'logger-adapter-e2e-'))
   try {
-    await testFlushDoesNotEndTasks(root)
+    await testFlushAndShutdown(root)
     await testIpc(root)
     await testWorker(root)
     await testTogglesLevelAndBuffer(root)

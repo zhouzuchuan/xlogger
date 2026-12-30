@@ -2,9 +2,8 @@
  * Electron 三端接线。本文件不 import 'electron'，只依赖鸭子类型，
  * 因此不跟宿主的 Electron 版本绑定。
  *
- * 渲染进程在 contextIsolation 下没有 AsyncLocalStorage，也不再使用 @electron/remote。
- * 普通日志和任务都发给主进程 hub：常规缓冲模式由主进程任务表合并成一行，
- * 实时写入模式由 preload 降级成逐行即时落盘。
+ * 渲染进程在 contextIsolation 下没有 AsyncLocalStorage。
+ * 普通日志发给主进程 hub，traceId 由调用方显式带上，主进程写入 LogEntry。
  */
 import {
   CURRENT_SCHEMA_VERSION,
@@ -12,16 +11,13 @@ import {
   LogEntry,
   LogLevel,
   Logger,
-  TaskEndError,
   createLogger,
+  createTraceId,
 } from '@xlogger/core'
 import type { ElectronLoggerHub } from './hub'
 
 export const LOGGER_IPC_CHANNELS = {
   log: 'logger:log',
-  taskStart: 'logger:task:start',
-  taskMark: 'logger:task:mark',
-  taskEnd: 'logger:task:end',
   control: 'logger:control',
   /** 旧通道：渲染进程直接转发已经组装好的 LogEntry。 */
   legacyEmit: 'logger:emit',
@@ -65,39 +61,28 @@ export interface RendererLogMessage {
   scope?: string
   msg: string
   data?: Record<string, unknown>
-  owner?: number
+  traceId?: string
   ts?: number
 }
 
 export interface PreloadLoggerOptions {
   module: string
   scope?: string
-  owner?: number
-}
-
-export interface PreloadTaskOptions {
-  id?: string
-  tag?: string
-}
-
-export interface PreloadTaskHandle {
-  /** 业务任务 id（传给主进程做 owner+scope+id 查找），不是主进程内部 span id。 */
-  readonly taskId: string
-  mark(text: string, data?: Record<string, unknown>): void
-  end(error?: TaskEndError): void
 }
 
 export interface PreloadLogger {
-  info(msg: string, data?: Record<string, unknown>): void
-  info(event: string, msg: string, data?: Record<string, unknown>): void
-  warn(msg: string, data?: Record<string, unknown>): void
-  warn(event: string, msg: string, data?: Record<string, unknown>): void
-  error(msg: string, data?: Record<string, unknown>): void
-  error(event: string, msg: string, data?: Record<string, unknown>): void
+  info(msg: string, data?: Record<string, unknown>, traceId?: string): void
+  info(event: string, msg: string, data?: Record<string, unknown>, traceId?: string): void
+  warn(msg: string, data?: Record<string, unknown>, traceId?: string): void
+  warn(event: string, msg: string, data?: Record<string, unknown>, traceId?: string): void
+  error(msg: string, data?: Record<string, unknown>, traceId?: string): void
+  error(event: string, msg: string, data?: Record<string, unknown>, traceId?: string): void
   log(...args: unknown[]): void
   errorArgs(...args: unknown[]): void
-  task<T>(key: string, fn: (mark: (text: string, data?: Record<string, unknown>) => void) => Promise<T> | T, opts?: PreloadTaskOptions): Promise<T>
-  startTask(key: string, opts?: PreloadTaskOptions): PreloadTaskHandle
+  /** 生成 traceId 并传给 fn。fn 内写日志时要把该 id 传给 info/warn/error。 */
+  withTrace<T>(fn: (traceId: string) => T): T
+  /** 用指定 traceId 调用 fn。适用于页面已有的请求 id 或 dumpId。 */
+  withTraceId<T>(traceId: string, fn: (traceId: string) => T): T
   flush(sync?: boolean): void
 }
 
@@ -110,12 +95,14 @@ export interface PreloadLogControls {
 }
 
 export interface WorkerLogger {
-  info(msg: string, data?: Record<string, unknown>): void
-  info(event: string, msg: string, data?: Record<string, unknown>): void
-  warn(msg: string, data?: Record<string, unknown>): void
-  warn(event: string, msg: string, data?: Record<string, unknown>): void
-  error(msg: string, data?: Record<string, unknown>): void
-  error(event: string, msg: string, data?: Record<string, unknown>): void
+  info(msg: string, data?: Record<string, unknown>, traceId?: string): void
+  info(event: string, msg: string, data?: Record<string, unknown>, traceId?: string): void
+  warn(msg: string, data?: Record<string, unknown>, traceId?: string): void
+  warn(event: string, msg: string, data?: Record<string, unknown>, traceId?: string): void
+  error(msg: string, data?: Record<string, unknown>, traceId?: string): void
+  error(event: string, msg: string, data?: Record<string, unknown>, traceId?: string): void
+  withTrace<T>(fn: (traceId: string) => T): T
+  withTraceId<T>(traceId: string, fn: (traceId: string) => T): T
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -128,30 +115,58 @@ function normalizeLevel(level: unknown): LogLevel {
   return 'I'
 }
 
-function isLogEntry(value: unknown): value is LogEntry {
-  if (!isRecord(value)) return false
-  const eventOk = value.event === undefined || typeof value.event === 'string'
-  const scopeOk = value.scope === undefined || typeof value.scope === 'string'
-  return (
-    typeof value.schemaVersion === 'number' &&
-    typeof value.module === 'string' &&
-    eventOk &&
-    scopeOk &&
-    typeof value.msg === 'string' &&
-    (value.level === 'I' || value.level === 'W' || value.level === 'E')
-  )
+function isStrictLevel(level: unknown): level is LogLevel {
+  return level === 'I' || level === 'W' || level === 'E'
 }
 
-/** 第 2 个参数是 string 时按 (event, msg, data?)，空 event 不写入；否则按 (msg, data?)。 */
-function parseTextCall(
+/** 把外部记录收成 v2 LogEntry。丢弃 span / task / owner 等已移除字段。 */
+function toV2Entry(value: unknown): LogEntry | null {
+  if (!isRecord(value)) return null
+  if (!isStrictLevel(value.level) || typeof value.module !== 'string' || typeof value.msg !== 'string') return null
+  if (value.event !== undefined && typeof value.event !== 'string') return null
+  if (value.scope !== undefined && typeof value.scope !== 'string') return null
+  if (value.traceId !== undefined && typeof value.traceId !== 'string') return null
+  const entry: LogEntry = {
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    ts: typeof value.ts === 'number' ? value.ts : Date.now(),
+    level: value.level,
+    module: value.module,
+    msg: value.msg,
+  }
+  if (typeof value.event === 'string' && value.event) entry.event = value.event
+  if (typeof value.scope === 'string' && value.scope) entry.scope = value.scope
+  if (typeof value.traceId === 'string' && value.traceId) entry.traceId = value.traceId
+  if (isRecord(value.data)) entry.data = value.data
+  return entry
+}
+
+function isLogEntry(value: unknown): value is LogEntry {
+  return isRecord(value) && value.schemaVersion === CURRENT_SCHEMA_VERSION && toV2Entry(value) !== null
+}
+
+/**
+ * 第 2 个参数是 string 时按 (event, msg, data?, traceId?)，空 event 不写入；
+ * 否则按 (msg, data?, traceId?)。没有 data 时 traceId 前要传 undefined。
+ */
+function parseTracedCall(
   first: string,
   second?: string | Record<string, unknown>,
-  third?: Record<string, unknown>
-): { event?: string; msg: string; data?: Record<string, unknown> } {
+  third?: Record<string, unknown> | string,
+  fourth?: string
+): { event?: string; msg: string; data?: Record<string, unknown>; traceId?: string } {
   if (typeof second === 'string') {
-    return { event: first === '' ? undefined : first, msg: second, data: third }
+    return {
+      event: first === '' ? undefined : first,
+      msg: second,
+      data: isRecord(third) ? third : undefined,
+      traceId: typeof third === 'string' ? third : typeof fourth === 'string' ? fourth : undefined,
+    }
   }
-  return { msg: first, data: second }
+  return {
+    msg: first,
+    data: isRecord(second) ? second : undefined,
+    traceId: typeof third === 'string' ? third : undefined,
+  }
 }
 
 function optionalText(value: unknown): string | undefined {
@@ -162,24 +177,6 @@ function asData(value: unknown): Record<string, unknown> | undefined {
   return isRecord(value) ? value : undefined
 }
 
-function errorText(error: unknown): string {
-  if (error instanceof Error) return error.message
-  if (isRecord(error) && 'message' in error && error.message != null) return String(error.message)
-  if (error == null) return ''
-  return String(error)
-}
-
-function asTaskError(error: unknown): TaskEndError {
-  if (error == null) return null
-  if (error instanceof Error) return error
-  if (isRecord(error)) return error as { message?: unknown; code?: unknown }
-  return { message: String(error) }
-}
-
-function ownerOf(explicit: unknown, senderId: number): number {
-  return typeof explicit === 'number' ? explicit : senderId
-}
-
 function buildEntry(input: {
   module: string
   level: LogLevel
@@ -187,7 +184,7 @@ function buildEntry(input: {
   scope?: string
   msg: string
   data?: Record<string, unknown>
-  owner?: number
+  traceId?: string
   ts?: number
 }): LogEntry {
   const entry: LogEntry = {
@@ -199,7 +196,7 @@ function buildEntry(input: {
   }
   if (input.event) entry.event = input.event
   if (input.scope) entry.scope = input.scope
-  if (input.owner !== undefined) entry.owner = input.owner
+  if (input.traceId) entry.traceId = input.traceId
   if (input.data !== undefined) entry.data = input.data
   return entry
 }
@@ -228,21 +225,20 @@ function applyControl(hub: ElectronLoggerHub, request: unknown): unknown {
 }
 
 /**
- * 主进程一次挂上全部日志通道，返回解绑函数。
- * `logger:task:start` 和 `logger:control` 通过 event.returnValue 同步返回，preload 不必再依赖 remote。
+ * 主进程挂上日志通道，返回解绑函数。
+ * `logger:control` 通过 event.returnValue 同步返回，preload 不必再依赖 remote。
  */
 export function attachMainLoggerIpc(ipcMain: IpcMainLike, hub: ElectronLoggerHub): () => void {
-  const onLog = (event: IpcMainEventLike, payload: unknown) => {
-    if (isLogEntry(payload)) {
-      const owner = payload.owner ?? event.sender.id
-      const next = payload.owner === owner ? payload : { ...payload, owner }
-      if (!next.event) delete next.event
-      hub.ingestExternalEntry(next)
+  const onLog = (_event: IpcMainEventLike, payload: unknown) => {
+    if (isRecord(payload) && payload.schemaVersion === CURRENT_SCHEMA_VERSION) {
+      const entry = toV2Entry(payload)
+      if (entry) hub.ingestExternalEntry(entry)
       return
     }
     if (!isRecord(payload) || typeof payload.module !== 'string' || typeof payload.msg !== 'string') return
     if (payload.event !== undefined && typeof payload.event !== 'string') return
     if (payload.scope !== undefined && typeof payload.scope !== 'string') return
+    if (payload.traceId !== undefined && typeof payload.traceId !== 'string') return
     hub.ingestExternalEntry(
       buildEntry({
         module: payload.module,
@@ -251,100 +247,16 @@ export function attachMainLoggerIpc(ipcMain: IpcMainLike, hub: ElectronLoggerHub
         scope: optionalText(payload.scope),
         msg: payload.msg,
         data: asData(payload.data),
-        owner: ownerOf(payload.owner, event.sender.id),
+        traceId: optionalText(payload.traceId),
         ts: typeof payload.ts === 'number' ? payload.ts : undefined,
       })
     )
   }
 
-  const onTaskStart = (event: IpcMainEventLike, payload: unknown) => {
-    if (!hub.getEnabled()) {
-      event.returnValue = true
-      return
-    }
-    if (!isRecord(payload) || typeof payload.module !== 'string' || typeof payload.key !== 'string' || typeof payload.id !== 'string') {
-      event.returnValue = false
-      return
-    }
-    if (hub.getRealtime()) {
-      event.returnValue = false
-      return
-    }
-    const owner = ownerOf(payload.owner, event.sender.id)
-    const scope = typeof payload.scope === 'string' && payload.scope ? payload.scope : payload.module
-    hub.getModuleLogger(payload.module, scope).startTask(payload.key, {
-      id: payload.id,
-      owner,
-      scope,
-      tag: typeof payload.tag === 'string' ? payload.tag : undefined,
-      startedAt: typeof payload.startedAt === 'number' ? payload.startedAt : undefined,
-    })
-    event.returnValue = true
-  }
-
-  const onTaskMark = (event: IpcMainEventLike, payload: unknown) => {
-    if (!isRecord(payload) || typeof payload.id !== 'string') return
-    const owner = ownerOf(payload.owner, event.sender.id)
-    const moduleName = typeof payload.module === 'string' && payload.module ? payload.module : 'RENDERER'
-    const scope = typeof payload.scope === 'string' && payload.scope ? payload.scope : moduleName
-    const text = typeof payload.text === 'string' ? payload.text : ''
-    const marked = hub.taskManager.markManualTask(
-      owner,
-      scope,
-      payload.id,
-      text,
-      asData(payload.data),
-      typeof payload.at === 'number' ? payload.at : undefined
-    )
-    if (marked || !hub.getEnabled()) return
-    hub.ingestExternalEntry(
-      buildEntry({
-        module: moduleName,
-        level: 'I',
-        scope,
-        msg: text,
-        data: { ...asData(payload.data), id: payload.id },
-        owner,
-        ts: typeof payload.at === 'number' ? payload.at : undefined,
-      })
-    )
-  }
-
-  const onTaskEnd = (event: IpcMainEventLike, payload: unknown) => {
-    if (!isRecord(payload)) return
-    const owner = ownerOf(payload.owner, event.sender.id)
-    const moduleName = typeof payload.module === 'string' && payload.module ? payload.module : 'RENDERER'
-    const scope = typeof payload.scope === 'string' && payload.scope ? payload.scope : moduleName
-    const key = typeof payload.key === 'string' && payload.key ? payload.key : 'task'
-    if (typeof payload.id === 'string') {
-      const ended = hub.taskManager.endManualTask(
-        owner,
-        scope,
-        payload.id,
-        asTaskError(payload.error),
-        typeof payload.at === 'number' ? payload.at : undefined
-      )
-      if (ended || !hub.getEnabled()) return
-    }
-    if (!hub.getEnabled()) return
-    const failed = payload.error != null
-    hub.ingestExternalEntry(
-      buildEntry({
-        module: moduleName,
-        level: failed ? 'E' : 'I',
-        scope,
-        msg: failed ? `结束失败 ${errorText(payload.error)}` : '结束',
-        data: { id: payload.id, key },
-        owner,
-        ts: typeof payload.at === 'number' ? payload.at : undefined,
-      })
-    )
-  }
-
-  const onLegacy = (event: IpcMainEventLike, entry: LogEntry) => {
+  const onLegacy = (_event: IpcMainEventLike, entry: unknown) => {
     if (!isLogEntry(entry)) return
-    const owner = entry.owner ?? event.sender.id
-    hub.ingestExternalEntry(entry.owner === owner ? entry : { ...entry, owner })
+    const next = toV2Entry(entry)
+    if (next) hub.ingestExternalEntry(next)
   }
 
   const onControl = (event: IpcMainEventLike, request: unknown) => {
@@ -354,29 +266,16 @@ export function attachMainLoggerIpc(ipcMain: IpcMainLike, hub: ElectronLoggerHub
   const onControlHandle = (_event: IpcMainEventLike, request: unknown) => applyControl(hub, request)
 
   ipcMain.on(LOGGER_IPC_CHANNELS.log, onLog)
-  ipcMain.on(LOGGER_IPC_CHANNELS.taskStart, onTaskStart)
-  ipcMain.on(LOGGER_IPC_CHANNELS.taskMark, onTaskMark)
-  ipcMain.on(LOGGER_IPC_CHANNELS.taskEnd, onTaskEnd)
   ipcMain.on(LOGGER_IPC_CHANNELS.control, onControl)
   ipcMain.on(LOGGER_IPC_CHANNELS.legacyEmit, onLegacy)
   ipcMain.handle?.(LOGGER_IPC_CHANNELS.control, onControlHandle)
 
   return () => {
     ipcMain.removeListener?.(LOGGER_IPC_CHANNELS.log, onLog)
-    ipcMain.removeListener?.(LOGGER_IPC_CHANNELS.taskStart, onTaskStart)
-    ipcMain.removeListener?.(LOGGER_IPC_CHANNELS.taskMark, onTaskMark)
-    ipcMain.removeListener?.(LOGGER_IPC_CHANNELS.taskEnd, onTaskEnd)
     ipcMain.removeListener?.(LOGGER_IPC_CHANNELS.control, onControl)
     ipcMain.removeListener?.(LOGGER_IPC_CHANNELS.legacyEmit, onLegacy)
     ipcMain.removeHandler?.(LOGGER_IPC_CHANNELS.control)
   }
-}
-
-let preloadSeq = 0
-
-function nextPreloadId(): string {
-  preloadSeq += 1
-  return `r${Date.now().toString(36)}${preloadSeq.toString(36)}${Math.random().toString(36).slice(2, 8)}`
 }
 
 function joinArgs(args: unknown[]): string {
@@ -422,9 +321,7 @@ export function createPreloadLogControls(ipcRenderer: IpcRendererLike): PreloadL
 }
 
 export function createPreloadLogger(ipcRenderer: IpcRendererLike, options: PreloadLoggerOptions): PreloadLogger {
-  const scope = options.scope || options.module
-
-  function emit(level: LogLevel, event: string | undefined, msg: string, data?: Record<string, unknown>) {
+  function emit(level: LogLevel, event: string | undefined, msg: string, data?: Record<string, unknown>, traceId?: string) {
     const payload: RendererLogMessage = {
       module: options.module,
       level,
@@ -434,85 +331,35 @@ export function createPreloadLogger(ipcRenderer: IpcRendererLike, options: Prelo
     if (event) payload.event = event
     if (options.scope) payload.scope = options.scope
     if (data !== undefined) payload.data = data
-    if (options.owner !== undefined) payload.owner = options.owner
+    if (traceId) payload.traceId = traceId
     ipcRenderer.send(LOGGER_IPC_CHANNELS.log, payload)
   }
 
-  function write(level: LogLevel, first: string, second?: string | Record<string, unknown>, third?: Record<string, unknown>) {
-    const parsed = parseTextCall(first, second, third)
-    emit(level, parsed.event, parsed.msg, parsed.data)
+  function write(
+    level: LogLevel,
+    first: string,
+    second?: string | Record<string, unknown>,
+    third?: Record<string, unknown> | string,
+    fourth?: string
+  ) {
+    const parsed = parseTracedCall(first, second, third, fourth)
+    emit(level, parsed.event, parsed.msg, parsed.data, parsed.traceId)
   }
 
-  function info(msg: string, data?: Record<string, unknown>): void
-  function info(event: string, msg: string, data?: Record<string, unknown>): void
-  function info(first: string, second?: string | Record<string, unknown>, third?: Record<string, unknown>) {
-    write('I', first, second, third)
+  function info(msg: string, data?: Record<string, unknown>, traceId?: string): void
+  function info(event: string, msg: string, data?: Record<string, unknown>, traceId?: string): void
+  function info(first: string, second?: string | Record<string, unknown>, third?: Record<string, unknown> | string, fourth?: string) {
+    write('I', first, second, third, fourth)
   }
-  function warn(msg: string, data?: Record<string, unknown>): void
-  function warn(event: string, msg: string, data?: Record<string, unknown>): void
-  function warn(first: string, second?: string | Record<string, unknown>, third?: Record<string, unknown>) {
-    write('W', first, second, third)
+  function warn(msg: string, data?: Record<string, unknown>, traceId?: string): void
+  function warn(event: string, msg: string, data?: Record<string, unknown>, traceId?: string): void
+  function warn(first: string, second?: string | Record<string, unknown>, third?: Record<string, unknown> | string, fourth?: string) {
+    write('W', first, second, third, fourth)
   }
-  function error(msg: string, data?: Record<string, unknown>): void
-  function error(event: string, msg: string, data?: Record<string, unknown>): void
-  function error(first: string, second?: string | Record<string, unknown>, third?: Record<string, unknown>) {
-    write('E', first, second, third)
-  }
-
-  function startTask(key: string, opts?: PreloadTaskOptions): PreloadTaskHandle {
-    const id = opts?.id || nextPreloadId()
-    let tracked = false
-    if (typeof ipcRenderer.sendSync === 'function') {
-      tracked =
-        ipcRenderer.sendSync(LOGGER_IPC_CHANNELS.taskStart, {
-          module: options.module,
-          scope,
-          id,
-          key,
-          owner: options.owner,
-          tag: opts?.tag,
-          startedAt: Date.now(),
-        }) === true
-    }
-    if (!tracked) {
-      info(key, '开始', { id })
-      return {
-        taskId: id,
-        mark(text, data) {
-          info(key, text, { id, ...data })
-        },
-        end(taskError) {
-          if (taskError) error(key, errorText(taskError), { id })
-          else info(key, '结束', { id })
-        },
-      }
-    }
-    return {
-      taskId: id,
-      mark(text, data) {
-        ipcRenderer.send(LOGGER_IPC_CHANNELS.taskMark, {
-          module: options.module,
-          scope,
-          id,
-          key,
-          owner: options.owner,
-          text,
-          data,
-          at: Date.now(),
-        })
-      },
-      end(taskError) {
-        ipcRenderer.send(LOGGER_IPC_CHANNELS.taskEnd, {
-          module: options.module,
-          scope,
-          id,
-          key,
-          owner: options.owner,
-          error: taskError == null ? null : asTaskError(taskError),
-          at: Date.now(),
-        })
-      },
-    }
+  function error(msg: string, data?: Record<string, unknown>, traceId?: string): void
+  function error(event: string, msg: string, data?: Record<string, unknown>, traceId?: string): void
+  function error(first: string, second?: string | Record<string, unknown>, third?: Record<string, unknown> | string, fourth?: string) {
+    write('E', first, second, third, fourth)
   }
 
   return {
@@ -525,18 +372,12 @@ export function createPreloadLogger(ipcRenderer: IpcRendererLike, options: Prelo
     errorArgs(...args) {
       emit('E', undefined, joinArgs(args))
     },
-    async task(key, fn, opts) {
-      const handle = startTask(key, opts)
-      try {
-        const result = await fn((text, data) => handle.mark(text, data))
-        handle.end(null)
-        return result
-      } catch (err) {
-        handle.end(asTaskError(err))
-        throw err
-      }
+    withTrace(fn) {
+      return fn(createTraceId())
     },
-    startTask,
+    withTraceId(traceId, fn) {
+      return fn(traceId)
+    },
     flush(sync) {
       if (sync) {
         if (typeof ipcRenderer.sendSync === 'function') callControl(ipcRenderer, 'flushSync')
@@ -550,7 +391,7 @@ export function createPreloadLogger(ipcRenderer: IpcRendererLike, options: Prelo
 
 /**
  * 旧渲染进程 API：在渲染进程里用 core logger 组装 LogEntry，再经 legacy 通道发给主进程。
- * 新代码请用 createPreloadLogger，这样 contextIsolation 渲染进程不需要 AsyncLocalStorage。
+ * 新代码请用 createPreloadLogger。traceId 仍由 Node AsyncLocalStorage 或 withTraceId 带上。
  */
 export function createRendererLogger(options: CreateLoggerOptions, ipcRenderer: IpcRendererLike): Logger {
   return createLogger(options, (entry) => {
@@ -563,9 +404,9 @@ export function registerMainLogIpcReceiver(
   ipcMain: { on(channel: string, listener: (event: { sender: { id: number } }, entry: LogEntry) => void): void },
   ingestEntry: (entry: LogEntry) => void
 ): void {
-  ipcMain.on(LOG_IPC_CHANNEL, (event, entry) => {
-    if (entry && entry.owner === undefined) entry.owner = event.sender.id
-    ingestEntry(entry)
+  ipcMain.on(LOG_IPC_CHANNEL, (_event, entry) => {
+    const next = toV2Entry(entry)
+    if (next) ingestEntry(next)
   })
 }
 
@@ -577,11 +418,12 @@ export interface WorkerLogMessage {
   event?: string
   msg: string
   data?: Record<string, unknown>
+  traceId?: string
   ts: number
 }
 
 export function createWorkerLogger(sendFn: (message: unknown) => void, options: { module: string; scope?: string }): WorkerLogger {
-  function emit(level: LogLevel, event: string | undefined, msg: string, data?: Record<string, unknown>) {
+  function emit(level: LogLevel, event: string | undefined, msg: string, data?: Record<string, unknown>, traceId?: string) {
     const message: WorkerLogMessage = {
       __loggerIpc: LOGGER_WORKER_KIND,
       module: options.module,
@@ -592,35 +434,70 @@ export function createWorkerLogger(sendFn: (message: unknown) => void, options: 
     if (event) message.event = event
     if (options.scope) message.scope = options.scope
     if (data !== undefined) message.data = data
+    if (traceId) message.traceId = traceId
     try {
       sendFn(message)
     } catch {
       // 没有父进程或通道已断时静默丢弃，不能把子进程打崩。
     }
   }
-  function write(level: LogLevel, first: string, second?: string | Record<string, unknown>, third?: Record<string, unknown>) {
-    const parsed = parseTextCall(first, second, third)
-    emit(level, parsed.event, parsed.msg, parsed.data)
+  function write(
+    level: LogLevel,
+    first: string,
+    second?: string | Record<string, unknown>,
+    third?: Record<string, unknown> | string,
+    fourth?: string
+  ) {
+    const parsed = parseTracedCall(first, second, third, fourth)
+    emit(level, parsed.event, parsed.msg, parsed.data, parsed.traceId)
   }
-  function info(msg: string, data?: Record<string, unknown>): void
-  function info(event: string, msg: string, data?: Record<string, unknown>): void
-  function info(first: string, second?: string | Record<string, unknown>, third?: Record<string, unknown>) {
-    write('I', first, second, third)
+  function info(msg: string, data?: Record<string, unknown>, traceId?: string): void
+  function info(event: string, msg: string, data?: Record<string, unknown>, traceId?: string): void
+  function info(first: string, second?: string | Record<string, unknown>, third?: Record<string, unknown> | string, fourth?: string) {
+    write('I', first, second, third, fourth)
   }
-  function warn(msg: string, data?: Record<string, unknown>): void
-  function warn(event: string, msg: string, data?: Record<string, unknown>): void
-  function warn(first: string, second?: string | Record<string, unknown>, third?: Record<string, unknown>) {
-    write('W', first, second, third)
+  function warn(msg: string, data?: Record<string, unknown>, traceId?: string): void
+  function warn(event: string, msg: string, data?: Record<string, unknown>, traceId?: string): void
+  function warn(first: string, second?: string | Record<string, unknown>, third?: Record<string, unknown> | string, fourth?: string) {
+    write('W', first, second, third, fourth)
   }
-  function error(msg: string, data?: Record<string, unknown>): void
-  function error(event: string, msg: string, data?: Record<string, unknown>): void
-  function error(first: string, second?: string | Record<string, unknown>, third?: Record<string, unknown>) {
-    write('E', first, second, third)
+  function error(msg: string, data?: Record<string, unknown>, traceId?: string): void
+  function error(event: string, msg: string, data?: Record<string, unknown>, traceId?: string): void
+  function error(first: string, second?: string | Record<string, unknown>, third?: Record<string, unknown> | string, fourth?: string) {
+    write('E', first, second, third, fourth)
   }
-  return { info, warn, error }
+  return {
+    info,
+    warn,
+    error,
+    withTrace(fn) {
+      return fn(createTraceId())
+    },
+    withTraceId(traceId, fn) {
+      return fn(traceId)
+    },
+  }
 }
 
-/** 父进程接收 child_process.fork / utilityProcess 转发来的日志，写入同一个 hub。 */
+function writeOnLogger(
+  logger: Logger,
+  level: LogLevel,
+  event: string | undefined,
+  msg: string,
+  data?: Record<string, unknown>
+) {
+  if (event) {
+    if (level === 'E') logger.error(event, msg, data)
+    else if (level === 'W') logger.warn(event, msg, data)
+    else logger.info(event, msg, data)
+    return
+  }
+  if (level === 'E') logger.error(msg, data)
+  else if (level === 'W') logger.warn(msg, data)
+  else logger.info(msg, data)
+}
+
+/** 父进程接收 child_process.fork / utilityProcess 转发来的日志，写入同一个 hub。traceId 原样保留。 */
 export function attachWorkerLogger(worker: WorkerProcessLike, hub: ElectronLoggerHub): () => void {
   const listener = (message: unknown) => {
     if (!isRecord(message) || message.__loggerIpc !== LOGGER_WORKER_KIND) return
@@ -629,15 +506,11 @@ export function attachWorkerLogger(worker: WorkerProcessLike, hub: ElectronLogge
     const scope = optionalText(message.scope)
     const msg = typeof message.msg === 'string' ? message.msg : ''
     const data = asData(message.data)
+    const traceId = optionalText(message.traceId)
     const logger = hub.getModuleLogger(moduleName, scope)
     const level = normalizeLevel(message.level)
-    if (event) {
-      if (level === 'E') logger.error(event, msg, data)
-      else if (level === 'W') logger.warn(event, msg, data)
-      else logger.info(event, msg, data)
-    } else if (level === 'E') logger.error(msg, data)
-    else if (level === 'W') logger.warn(msg, data)
-    else logger.info(msg, data)
+    if (traceId) logger.withTraceId(traceId, () => writeOnLogger(logger, level, event, msg, data))
+    else writeOnLogger(logger, level, event, msg, data)
   }
   worker.on('message', listener)
   return () => {

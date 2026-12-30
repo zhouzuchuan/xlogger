@@ -1,12 +1,11 @@
 /**
  * 崩溃关联和上次退出状态。
- * 渲染进程崩溃时优先用 hub 自己的 TaskManager 补记未完成任务，没有 hub 时才回落到全局表。
+ * crash.detected 用 dumpId 作为 traceId，便于和崩溃转储对齐。
  */
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { Logger, flushAllActiveTasks, TaskManager } from '@xlogger/core'
-import type { ElectronLoggerHub } from './hub'
+import { Logger } from '@xlogger/core'
 
 export type LastExitState = 'clean' | 'restart' | 'exception-restart' | 'running'
 
@@ -59,28 +58,14 @@ export function logLastExitStateOnStart(logger: Logger, baseDir: string, options
 export interface RenderProcessGoneDetails {
   reason: string
   exitCode?: number
-  /** 通常是 webContents.id。提供后只补记这个 owner 的未完成任务。 */
-  owner?: number
 }
 
 export interface CrashHandlerOptions {
   logDirectory: string
   getLastCrashReportId?: () => string | undefined
-  /** 优先使用 hub.taskManager，避免误伤别的 hub 或全局任务表。 */
-  hub?: ElectronLoggerHub
-  /** 没有 hub 时使用的任务表。两者都没有则回落 flushAllActiveTasks。 */
-  taskManager?: TaskManager
 }
 
 export function handleRenderProcessGone(logger: Logger, details: RenderProcessGoneDetails, options: CrashHandlerOptions): void {
-  if (details.owner !== undefined) {
-    const reason = `进程崩溃 ${details.reason}`.trim()
-    const flushOptions = { owner: details.owner, level: 'error' as const }
-    const taskManager = options.hub?.taskManager ?? options.taskManager
-    if (taskManager) taskManager.flushActiveTasks(reason, flushOptions)
-    else flushAllActiveTasks(reason, flushOptions)
-  }
-
   const dumpId = options.getLastCrashReportId?.() ?? randomUUID()
   logger.withTraceId(dumpId, () => {
     logger.error('crash.detected', `渲染进程崩溃 reason=${details.reason}`, {

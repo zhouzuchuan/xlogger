@@ -1,22 +1,26 @@
 const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
 const { test } = require('node:test')
 const {
   createBrowserLogger,
   createLogBuffer,
   createLogger,
-  createTaskManager,
+  createTraceId,
   formatLine,
   normalizeLogData,
   parseLine,
   parseLineWithMeta,
+  resolveLineFormat,
 } = require('..')
 
-test('ndjson/hybrid and long/short fields preserve complete messages and metadata', () => {
+test('ndjson/hybrid and long/short fields preserve complete v1 messages and metadata', () => {
   const entry = {
     schemaVersion: 1, ts: 1700000000000, level: 'I', module: 'CUSTOM', scope: 'window',
     event: 'user.end', msg: '带有 {JSON} 和\t制表符\n多行内容',
-    traceId: 'trace', spanId: 'span', owner: 42,
-    data: { nested: { items: [1, 'two'] } }, durationMs: 5, taskPhase: 'end',
+    traceId: 'trace', spanId: 'span', parentSpanId: 'parent', owner: 42,
+    data: { marks: [{ text: 'ready', offsetMs: 5 }], nested: { items: [1, 'two'] } },
+    durationMs: 5, sanitized: true, taskPhase: 'end',
   }
   const mergeInfo = { count: 2, gapMs: 5, occurredAt: [entry.ts, entry.ts + 5] }
   for (const format of ['ndjson', 'hybrid']) {
@@ -25,11 +29,141 @@ test('ndjson/hybrid and long/short fields preserve complete messages and metadat
       assert.equal(line.includes('\n'), false)
       assert.deepEqual(parseLine(line), entry)
       assert.deepEqual(parseLineWithMeta(line).mergeInfo, mergeInfo)
+      const raw = JSON.parse(line.slice(line.lastIndexOf('\t{') + 1))
+      assert.equal(raw.d, undefined)
+      assert.equal(raw.at, undefined)
+      if (shortKeys) {
+        assert.equal(raw.sid, 'span')
+        assert.equal(raw.psid, 'parent')
+        assert.equal(raw.tph, 'end')
+        assert.equal(raw.dur, 5)
+        assert.equal(raw.o, 42)
+        assert.equal(raw.san, true)
+        assert.deepEqual(raw.occurredAt, mergeInfo.occurredAt)
+      }
     }
   }
   assert.equal(parseLine('invalid'), null)
   assert.equal(parseLine('{broken'), null)
   assert.equal(parseLine('null'), null)
+  assert.equal(parseLine(''), null)
+  assert.equal(parseLine('{"v":0,"t":1,"l":"I","m":"M","msg":"x"}'), null)
+})
+
+test('v1 historical short keys, long keys and hybrid prefixes stay readable', () => {
+  const short = '{"v":1,"t":1700000000000,"l":"I","m":"NET","e":"loadUsers","sc":"api","msg":"结束","tid":"trace","sid":"span","psid":"parent","o":7,"data":{"marks":[{"text":"ready","offsetMs":5}],"startedAt":1699999999000},"dur":25,"san":true,"tph":"end","cnt":2,"gap":4,"occurredAt":[1700000000000,1700000000004]}'
+  const parsed = parseLineWithMeta(short)
+  assert.equal(parsed.entry.schemaVersion, 1)
+  assert.equal(parsed.entry.spanId, 'span')
+  assert.equal(parsed.entry.parentSpanId, 'parent')
+  assert.equal(parsed.entry.owner, 7)
+  assert.equal(parsed.entry.durationMs, 25)
+  assert.equal(parsed.entry.sanitized, true)
+  assert.equal(parsed.entry.taskPhase, 'end')
+  assert.equal(parsed.entry.data.marks[0].text, 'ready')
+  assert.deepEqual(parsed.mergeInfo, { count: 2, gapMs: 4, occurredAt: [1700000000000, 1700000000004] })
+
+  const long = '{"schemaVersion":1,"ts":1700000000000,"level":"W","module":"UI","scope":"window","event":"user.end","msg":"带有 {JSON} 和\\n换行","traceId":"trace","spanId":"span","parentSpanId":"parent","owner":42,"data":{"marks":[{"text":"click","offsetMs":1}]},"durationMs":5,"sanitized":false,"taskPhase":"failed"}'
+  const longEntry = parseLine(long)
+  assert.equal(longEntry.taskPhase, 'failed')
+  assert.equal(longEntry.owner, 42)
+  assert.equal(longEntry.spanId, 'span')
+  assert.equal(longEntry.data.marks[0].text, 'click')
+  assert.equal(longEntry.msg.includes('\n'), true)
+
+  const hybrid = `2026-01-01 00:00:00:000 I [NET:api] loadUsers 结束 耗时=25ms\t${short}`
+  assert.equal(parseLine(hybrid).spanId, 'span')
+  assert.equal(parseLineWithMeta(hybrid).mergeInfo.count, 2)
+})
+
+test('v2 writes short keys by default and round-trips long keys, hybrid and merge metadata', () => {
+  assert.deepEqual(resolveLineFormat(), { format: 'ndjson', shortKeys: true })
+  const entry = {
+    schemaVersion: 2, ts: 1700000000000, level: 'E', module: 'NET', scope: 'api',
+    event: 'request.done', msg: '完成\n下一行', traceId: 'abc', data: { count: 2 },
+  }
+  const mergeInfo = { count: 3, gapMs: 9, occurredAt: [1, 2, 3] }
+  const line = formatLine(entry, undefined, mergeInfo)
+  const raw = JSON.parse(line)
+  assert.equal(raw.v, 2)
+  assert.equal(raw.t, entry.ts)
+  assert.equal(raw.l, 'E')
+  assert.equal(raw.m, 'NET')
+  assert.equal(raw.e, 'request.done')
+  assert.equal(raw.sc, 'api')
+  assert.equal(raw.msg, '完成\n下一行')
+  assert.equal(raw.tid, 'abc')
+  assert.deepEqual(raw.d, { count: 2 })
+  assert.deepEqual(raw.at, mergeInfo.occurredAt)
+  assert.equal(raw.occurredAt, undefined)
+  assert.equal(raw.data, undefined)
+  assert.equal(raw.sid, undefined)
+  assert.deepEqual(parseLine(line), entry)
+  assert.deepEqual(parseLineWithMeta(line).mergeInfo, mergeInfo)
+
+  const longLine = formatLine(entry, { shortKeys: false }, mergeInfo)
+  const longRaw = JSON.parse(longLine)
+  assert.equal(longRaw.schemaVersion, 2)
+  assert.equal(longRaw.traceId, 'abc')
+  assert.deepEqual(longRaw.data, { count: 2 })
+  assert.deepEqual(longRaw.occurredAt, mergeInfo.occurredAt)
+  assert.equal(longRaw.at, undefined)
+  assert.equal(longRaw.v, undefined)
+  assert.deepEqual(parseLine(longLine), entry)
+
+  const hybrid = formatLine(entry, { format: 'hybrid' }, mergeInfo)
+  assert.equal(hybrid.includes('\n'), false)
+  assert.ok(hybrid.includes('\t{'))
+  assert.ok(hybrid.includes('**** ×3 9ms ****'))
+  assert.equal(hybrid.includes('耗时='), false)
+  assert.deepEqual(parseLine(hybrid), entry)
+
+  const dirty = { ...entry, spanId: 'x', parentSpanId: 'y', owner: 1, durationMs: 8, sanitized: true, taskPhase: 'end' }
+  const dirtyRaw = JSON.parse(formatLine(dirty, { shortKeys: false }))
+  assert.equal(dirtyRaw.spanId, undefined)
+  assert.equal(dirtyRaw.owner, undefined)
+  assert.equal(dirtyRaw.taskPhase, undefined)
+  assert.equal(dirtyRaw.durationMs, undefined)
+  assert.equal(dirtyRaw.sanitized, undefined)
+})
+
+test('v2 parser ignores removed fields and future versions keep core fields', () => {
+  const dropped = parseLine('{"v":2,"t":10,"l":"I","m":"M","msg":"x","sid":"nope","spanId":"nope","psid":"p","o":9,"dur":3,"san":true,"tph":"end","tid":"t","d":{"a":1}}')
+  assert.equal(dropped.schemaVersion, 2)
+  assert.equal(dropped.traceId, 't')
+  assert.deepEqual(dropped.data, { a: 1 })
+  assert.equal(dropped.spanId, undefined)
+  assert.equal(dropped.parentSpanId, undefined)
+  assert.equal(dropped.owner, undefined)
+  assert.equal(dropped.durationMs, undefined)
+  assert.equal(dropped.sanitized, undefined)
+  assert.equal(dropped.taskPhase, undefined)
+  assert.equal(parseLine('{"v":2,"t":"bad","l":"I","m":"M","msg":"x"}'), null)
+
+  const both = parseLine('{"schemaVersion":2,"v":9,"ts":2,"t":1,"level":"W","l":"I","module":"B","m":"A","msg":"hi","data":{"from":"long"},"d":{"from":"short"}}')
+  assert.equal(both.schemaVersion, 2)
+  assert.equal(both.ts, 2)
+  assert.equal(both.level, 'W')
+  assert.equal(both.module, 'B')
+  assert.deepEqual(both.data, { from: 'long' })
+
+  const future = parseLineWithMeta('{"v":3,"t":11,"l":"W","m":"FUTURE","msg":"later","e":"next","sc":"s","tid":"abc","d":{"n":1},"sid":"drop","o":4,"cnt":2,"gap":4,"at":[1,2]}')
+  assert.equal(future.entry.schemaVersion, 3)
+  assert.equal(future.entry.level, 'W')
+  assert.equal(future.entry.module, 'FUTURE')
+  assert.equal(future.entry.event, 'next')
+  assert.equal(future.entry.scope, 's')
+  assert.equal(future.entry.traceId, 'abc')
+  assert.deepEqual(future.entry.data, { n: 1 })
+  assert.equal(future.entry.spanId, undefined)
+  assert.equal(future.entry.owner, undefined)
+  assert.deepEqual(future.mergeInfo, { count: 2, gapMs: 4, occurredAt: [1, 2] })
+
+  const futureLong = parseLineWithMeta('{"schemaVersion":4,"ts":12,"level":"E","module":"NEXT","msg":"keep","event":"later","traceId":"z","data":{"ok":true},"occurredAt":[8],"cnt":2,"gap":1}')
+  assert.equal(futureLong.entry.schemaVersion, 4)
+  assert.equal(futureLong.entry.event, 'later')
+  assert.deepEqual(futureLong.entry.data, { ok: true })
+  assert.deepEqual(futureLong.mergeInfo.occurredAt, [8])
 })
 
 test('text overloads keep event optional and preserve scope', () => {
@@ -38,12 +172,65 @@ test('text overloads keep event optional and preserve scope', () => {
   logger.info('页面加载', { nested: { id: 1 } })
   logger.warn('app.start', '启动', { version: '1' })
   logger.error('', '失败')
+  assert.equal(entries[0].schemaVersion, 2)
   assert.equal(entries[0].event, undefined)
   assert.equal(entries[0].scope, 'window')
+  assert.equal(entries[0].traceId, undefined)
   assert.deepEqual(entries[0].data, { nested: { id: 1 } })
   assert.equal(entries[1].event, 'app.start')
   assert.equal(entries[2].event, undefined)
   assert.deepEqual(entries.map(entry => entry.level), ['I', 'W', 'E'])
+})
+
+test('withTrace starts a new chain and nested logs inherit it', async () => {
+  const entries = []
+  const logger = createLogger({ module: 'APP', scope: 'api' }, entry => entries.push(entry))
+  const outer = await logger.withTrace(async (traceId) => {
+    logger.info('outer')
+    await Promise.resolve()
+    logger.info('after-await')
+    logger.withTraceId('fixed-id', () => {
+      logger.warn('pinned', 'inside')
+    })
+    logger.info('restored')
+    return traceId
+  })
+  logger.info('outside')
+  assert.match(outer, /^[0-9a-f]{32}$/)
+  assert.equal(entries[0].traceId, outer)
+  assert.equal(entries[0].scope, 'api')
+  assert.equal(entries[0].msg, 'outer')
+  assert.equal(entries[1].traceId, outer)
+  assert.equal(entries[2].traceId, 'fixed-id')
+  assert.equal(entries[2].event, 'pinned')
+  assert.equal(entries[3].traceId, outer)
+  assert.equal(entries[4].traceId, undefined)
+  assert.equal(entries[0].spanId, undefined)
+})
+
+test('browser logger passes traceId explicitly', () => {
+  const entries = []
+  const logger = createBrowserLogger({ module: 'WEB', scope: 'page' }, entry => entries.push(entry))
+  const first = logger.withTrace((traceId) => {
+    logger.info('plain', { n: 1 }, traceId)
+    logger.info('click', 'button', { id: 2 }, traceId)
+    logger.info('no-trace')
+    return traceId
+  })
+  logger.withTraceId('external', (traceId) => {
+    logger.error('failed', 'boom', undefined, traceId)
+  })
+  assert.match(first, /^[0-9a-f]{32}$/)
+  assert.equal(entries[0].traceId, first)
+  assert.equal(entries[0].event, undefined)
+  assert.equal(entries[0].scope, 'page')
+  assert.deepEqual(entries[0].data, { n: 1 })
+  assert.equal(entries[1].event, 'click')
+  assert.equal(entries[1].traceId, first)
+  assert.equal(entries[2].traceId, undefined)
+  assert.equal(entries[3].traceId, 'external')
+  assert.equal(entries[3].level, 'E')
+  assert.equal(entries[0].spanId, undefined)
 })
 
 test('normalization keeps structured data, shared references and actual cycles distinct', () => {
@@ -80,99 +267,33 @@ test('formatValue and sanitize run before onEmit, whose errors do not block the 
   assert.deepEqual(entries[0].data, { account: { redacted: true } })
 })
 
-test('nested async tasks inherit trace and parent span without changing task keys', async () => {
-  const entries = []
-  const manager = createTaskManager()
-  const logger = createLogger({ module: 'TASK' }, entry => entries.push(entry), { taskManager: manager })
-  const result = await logger.withTraceId('external-trace', () => logger.task('outer.end', async mark => {
-    mark('ready', { count: 1 })
-    await logger.task('inner', async () => { await Promise.resolve(); logger.info('inside') })
-    return 42
-  }))
-  assert.equal(result, 42)
-  const outer = entries.find(entry => entry.event === 'outer.end')
-  const inner = entries.find(entry => entry.event === 'inner')
-  const inside = entries.find(entry => entry.msg === 'inside')
-  assert.equal(outer.taskPhase, 'end')
-  assert.equal(outer.traceId, 'external-trace')
-  assert.equal(inner.traceId, outer.traceId)
-  assert.equal(inner.parentSpanId, outer.spanId)
-  assert.equal(inside.spanId, inner.spanId)
-  assert.equal(outer.data.marks[0].text, 'ready')
-  assert.deepEqual(outer.data.marks[0].data, { count: 1 })
-  assert.equal(manager.getActiveTaskCount(), 0)
-  await assert.rejects(logger.task('failed', () => { throw new Error('failure') }), /failure/)
-  assert.equal(entries.at(-1).event, 'failed')
-  assert.equal(entries.at(-1).taskPhase, 'failed')
-})
-
-test('manual task reentry, segmented marks and isolated manager shutdown', () => {
-  const entries = []
-  const manager = createTaskManager({ maxMarks: 2 })
-  const other = createTaskManager()
-  const logger = createLogger({ module: 'TASK', owner: 1 }, entry => entries.push(entry), { taskManager: manager })
-  const otherLogger = createLogger({ module: 'TASK' }, () => {}, { taskManager: other })
-  const isolated = otherLogger.startTask('isolated')
-  const first = logger.startTask('original', { id: 'request' })
-  const replacement = logger.startTask('replacement', { id: 'request', startedAt: 100 })
-  assert.equal(entries[0].event, 'original')
-  assert.equal(entries[0].taskPhase, 'incomplete')
-  replacement.mark('first', { value: 1 }, 105)
-  replacement.mark('second', undefined, 110)
-  assert.equal(entries.at(-1).taskPhase, 'progress')
-  assert.deepEqual(entries.at(-1).data.marks.map(mark => mark.offsetMs), [5, 10])
-  assert.equal(manager.flushActiveTasks('shutdown', { owner: 1, level: 'error' }), 1)
-  assert.equal(entries.at(-1).level, 'E')
-  assert.equal(entries.at(-1).taskPhase, 'incomplete')
-  replacement.end(null, 120)
-  replacement.end(null, 130)
-  assert.equal(entries.at(-1).taskPhase, 'endAfterFlush')
-  assert.equal(entries.at(-1).durationMs, 20)
-  first.end()
-  assert.equal(other.getActiveTaskCount(), 1)
-  isolated.end()
-})
-
-test('browser tasks pass explicit context into nested tasks', async () => {
-  const entries = []
-  const manager = createTaskManager()
-  const logger = createBrowserLogger({ module: 'WEB' }, entry => entries.push(entry), { taskManager: manager })
-  await logger.task('outer', async (mark, context) => {
-    mark('ready')
-    await logger.task('inner', (childMark, childContext) => {
-      childMark('inside')
-      logger.info('message', undefined, childContext)
-    }, context)
-  })
-  const outer = entries.find(entry => entry.event === 'outer')
-  const inner = entries.find(entry => entry.event === 'inner')
-  assert.equal(inner.traceId, outer.traceId)
-  assert.equal(inner.parentSpanId, outer.spanId)
-  assert.equal(entries[0].spanId, inner.spanId)
-  assert.equal(manager.getActiveTaskCount(), 0)
-})
-
-test('buffer merges equal data but keeps owners, scopes, data and tasks separate', async () => {
+test('buffer merges six v2 fields and never merges when either side has traceId', async () => {
   const lines = []
   const buffer = createLogBuffer({ sink: batch => lines.push(...batch), thresholdDelayMs: 60000 })
-  const base = { schemaVersion: 1, ts: 100, level: 'I', module: 'UI', msg: 'same', owner: 1, data: { id: 1 } }
+  const base = { schemaVersion: 2, ts: 100, level: 'I', module: 'UI', event: 'tick', scope: 'window', msg: 'same', data: { id: 1 } }
   buffer.push(base)
   buffer.push({ ...base, ts: 105 })
-  buffer.push({ ...base, ts: 110, owner: 2 })
-  buffer.push({ ...base, ts: 115, owner: 2, scope: 'other' })
-  buffer.push({ ...base, ts: 120, data: { id: 2 } })
-  buffer.push({ ...base, ts: 125, taskPhase: 'end' })
-  buffer.push({ ...base, ts: 130, taskPhase: 'end' })
+  buffer.push({ ...base, ts: 110, traceId: 'a' })
+  buffer.push({ ...base, ts: 115, traceId: 'a' })
+  buffer.push({ ...base, ts: 120, scope: 'other' })
+  buffer.push({ ...base, ts: 125, data: { id: 2 } })
+  buffer.push({ ...base, ts: 130, msg: 'other' })
   await buffer.flush()
   assert.equal(lines.length, 6)
   assert.deepEqual(parseLineWithMeta(lines[0]).mergeInfo, { count: 2, gapMs: 5, occurredAt: [100, 105] })
-  assert.equal(parseLine(lines[1]).owner, 2)
+  const merged = JSON.parse(lines[0])
+  assert.equal(merged.v, 2)
+  assert.deepEqual(merged.at, [100, 105])
+  assert.equal(merged.cnt, 2)
+  assert.equal(parseLine(lines[1]).traceId, 'a')
+  assert.equal(parseLineWithMeta(lines[1]).mergeInfo, undefined)
+  assert.equal(parseLine(lines[2]).traceId, 'a')
 })
 
 test('buffer filters levels, flushes queued records on disable and writes realtime synchronously', async () => {
   const lines = []
   const buffer = createLogBuffer({ sink: batch => lines.push(...batch), syncSink: batch => lines.push(...batch), minLevel: 'W' })
-  const base = { schemaVersion: 1, ts: 100, level: 'I', module: 'TEST', msg: 'message' }
+  const base = { schemaVersion: 2, ts: 100, level: 'I', module: 'TEST', msg: 'message' }
   buffer.push(base)
   buffer.push({ ...base, level: 'W' })
   buffer.setEnabled(false)
@@ -197,13 +318,13 @@ test('failed async writes retain their batch and order for a later flush', async
     sink: batch => { if (fail) throw new Error('disk full'); lines.push(...batch) },
   })
   try {
-    buffer.push({ schemaVersion: 1, ts: 100, level: 'I', module: 'TEST', msg: 'first' })
+    buffer.push({ schemaVersion: 2, ts: 100, level: 'I', module: 'TEST', msg: 'first' })
     await buffer.flush()
     await buffer.flush()
     assert.equal(lines.length, 0)
     assert.equal(warnings.length, 1)
     fail = false
-    buffer.push({ schemaVersion: 1, ts: 101, level: 'I', module: 'TEST', msg: 'second' })
+    buffer.push({ schemaVersion: 2, ts: 101, level: 'I', module: 'TEST', msg: 'second' })
     await buffer.flush()
     assert.deepEqual(lines.map(line => parseLine(line).msg), ['first', 'second'])
   } finally {
@@ -218,9 +339,9 @@ test('concurrent flush callers wait for queued writes to finish', async () => {
   let release
   const gate = new Promise(resolve => { release = resolve })
   const buffer = createLogBuffer({ thresholdDelayMs: 60000, sink: async batch => { await gate; lines.push(...batch) } })
-  buffer.push({ schemaVersion: 1, ts: 100, level: 'I', module: 'TEST', msg: 'first' })
+  buffer.push({ schemaVersion: 2, ts: 100, level: 'I', module: 'TEST', msg: 'first' })
   const first = buffer.flush()
-  buffer.push({ schemaVersion: 1, ts: 101, level: 'I', module: 'TEST', msg: 'second' })
+  buffer.push({ schemaVersion: 2, ts: 101, level: 'I', module: 'TEST', msg: 'second' })
   const second = buffer.flush()
   release()
   try {
@@ -230,6 +351,37 @@ test('concurrent flush callers wait for queued writes to finish', async () => {
     await first
     await buffer.flush()
   }
+})
+
+test('createTraceId is unique and pure does not import node builtins', () => {
+  const ids = new Set()
+  for (let i = 0; i < 200; i += 1) ids.add(createTraceId())
+  assert.equal(ids.size, 200)
+  for (const id of ids) assert.match(id, /^[0-9a-f]{32}$/)
+
+  const builtins = new Set(['fs', 'path', 'crypto', 'async_hooks', 'os', 'child_process', 'module', 'vm', 'buffer', 'stream', 'util'])
+  const seen = new Set()
+  function walk(file) {
+    if (seen.has(file)) return
+    seen.add(file)
+    const source = fs.readFileSync(file, 'utf8')
+    assert.equal(/node:/.test(source), false, file)
+    for (const match of source.matchAll(/require\((['"])([^'"]+)\1\)/g)) {
+      const request = match[2]
+      assert.equal(builtins.has(request), false, `${file} -> ${request}`)
+      assert.equal(request.startsWith('node:'), false, `${file} -> ${request}`)
+      if (!request.startsWith('.')) continue
+      const resolved = path.resolve(path.dirname(file), request.endsWith('.js') ? request : `${request}.js`)
+      walk(resolved)
+    }
+  }
+  walk(path.join(__dirname, '../dist/pure.js'))
+  const pure = require('../dist/pure')
+  assert.equal(typeof pure.createTraceId, 'function')
+  assert.equal(typeof pure.createBrowserLogger, 'function')
+  assert.equal(typeof pure.parseLineWithMeta, 'function')
+  assert.equal(pure.createTaskManager, undefined)
+  assert.equal(pure.CURRENT_SCHEMA_VERSION, 2)
 })
 
 test('xlog file extension constants', () => {

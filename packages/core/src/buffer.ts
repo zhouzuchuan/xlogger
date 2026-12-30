@@ -3,7 +3,7 @@
  *
  * 写盘失败时把该批放回队列头部并安排重试。flush 有重入锁，避免并发落盘打乱顺序。
  * enabled 为 false 时 push 直接丢弃；关闭开关前会先尝试把队列写出去。
- * flush / flushSync 只负责缓冲区，不处理任务生命周期。
+ * flush / flushSync 只负责缓冲区。
  */
 import { LogEntry, LogLevel, shouldEmitLevel } from './types'
 import { formatLine, LineFormat, MergeInfo, resolveLineFormat, ResolvedLineFormat } from './formatter'
@@ -23,7 +23,7 @@ export interface BufferOptions {
   realtime?: boolean
   /** 默认 ndjson。 */
   format?: LineFormat
-  /** 默认 false（完整字段名）。 */
+  /** 默认 true（v2 短键）。显式 false 时输出长键。 */
   shortKeys?: boolean
   /** 低于该级别的记录直接丢弃。默认 I（全部写出）。 */
   minLevel?: LogLevel
@@ -52,19 +52,16 @@ function dataKey(data: unknown): string | null {
 }
 
 /**
- * 仅当 level/module/event/scope/msg 相同，且两边都没有 traceId、spanId、taskPhase，
- * 且两边都没有 data 或 data 序列化完全相同，才允许合并。
- * event 与 scope 允许两边都是 undefined。
+ * 只比较 v2 的 level、module、event、scope、msg、data。
+ * 任意一方带有 traceId 都不合并。event 与 scope 允许两边都是 undefined。
  */
 function isSameAsLast(entry: LogEntry, last: BufferedItem): boolean {
+  if (entry.traceId !== undefined || last.entry.traceId !== undefined) return false
   if (last.entry.level !== entry.level) return false
   if (last.entry.module !== entry.module) return false
   if (last.entry.event !== entry.event) return false
   if (last.entry.scope !== entry.scope) return false
-  if (last.entry.owner !== entry.owner) return false
   if (last.entry.msg !== entry.msg) return false
-  if (entry.traceId || entry.spanId || entry.taskPhase) return false
-  if (last.entry.traceId || last.entry.spanId || last.entry.taskPhase) return false
   return dataKey(entry.data) === dataKey(last.entry.data)
 }
 

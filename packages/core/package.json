@@ -1,15 +1,15 @@
 {
   "name": "@xlogger/core",
-  "version": "0.2.1",
-  "description": "Structured logging, buffering and task tracing for Node.js and browsers.",
+  "version": "1.0.0-beta.1",
+  "description": "Structured logging, buffering and trace correlation for Node.js and browsers.",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/zhouzuchuan/loglens.git",
+    "url": "git+https://github.com/zhouzuchuan/xlogger.git",
     "directory": "packages/core"
   },
-  "homepage": "https://github.com/zhouzuchuan/loglens#readme",
-  "bugs": "https://github.com/zhouzuchuan/loglens/issues",
+  "homepage": "https://github.com/zhouzuchuan/xlogger#readme",
+  "bugs": "https://github.com/zhouzuchuan/xlogger/issues",
   "keywords": [
     "logging",
     "structured-logging",

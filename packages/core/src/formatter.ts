@@ -5,9 +5,15 @@
  * - hybrid：人类可读前缀 + `\t` + JSON。前缀里的换行换成 `⏎`、制表符换成空格，避免和分隔符冲突。
  *
  * msg 始终完整写在 JSON 里（保留真实换行）。解析只读 JSON，不从前缀反推 msg。
- * event / scope 只在记录上有值时写入，解析时缺失则保持 undefined。
+ * 缺省为 ndjson + v2 短键。schemaVersion 为 1 的记录仍按 v1 长短键写出，便于回放历史日志。
  */
-import { LogEntry } from './types'
+import { LogEntry, ParsedLogEntry } from './types'
+import { readField, type MergeInfo } from './parsers/fields'
+import { parseV1 } from './parsers/v1'
+import { parseV2 } from './parsers/v2'
+import { parseFuture } from './parsers/future'
+
+export type { MergeInfo } from './parsers/fields'
 
 export const XLOG_FILE_EXT = '.xlog' as const
 export const XLOG_COMPRESSED_EXT = '.xlogz' as const
@@ -32,19 +38,11 @@ export interface ResolvedLineFormat {
   shortKeys: boolean
 }
 
-/** 合并重复行的统计。只存在于行级元信息，不写入 LogEntry。 */
-export interface MergeInfo {
-  count: number
-  gapMs: number
-  /** 每次发生的绝对时间戳。旧日志没有该字段时为空数组。 */
-  occurredAt: number[]
-}
-
-/** 缺省为 ndjson + 完整字段名。 */
+/** 缺省为 ndjson + v2 短键。 */
 export function resolveLineFormat(input?: LineFormatOptions): ResolvedLineFormat {
   return {
     format: input?.format ?? 'ndjson',
-    shortKeys: input?.shortKeys ?? false,
+    shortKeys: input?.shortKeys ?? true,
   }
 }
 
@@ -68,32 +66,14 @@ function mergeSuffixText(merge: MergeInfo): string {
   return ` **** ×${merge.count} ${merge.gapMs}ms ****`
 }
 
-/** hybrid 前缀里的任务展示文字。只用于人读，解析不依赖它。 */
-function buildTaskSuffix(entry: LogEntry): string {
-  if (!entry.taskPhase) return ''
-  const data = entry.data as { marks?: Array<{ text: string; offsetMs: number }>; startedAt?: number } | undefined
-  const marks = data?.marks ?? []
-  const marksText = marks.length ? marks.map((m) => `${m.text}(+${m.offsetMs}ms)`).join(' | ') : ''
-  const startedAtText = typeof data?.startedAt === 'number' ? `开始=${formatTimestamp(data.startedAt)} ` : ''
+type FormattableEntry = LogEntry | ParsedLogEntry
 
-  switch (entry.taskPhase) {
-    case 'end':
-    case 'failed':
-      return ` ${startedAtText}耗时=${entry.durationMs}ms${marksText ? ' | ' + marksText : ''}`
-    case 'incomplete':
-    case 'stillRunning':
-      return ` ${startedAtText}已耗时=${entry.durationMs}ms${marksText ? ' | ' + marksText : ''}`
-    case 'progress':
-      return startedAtText || marksText ? ` ${startedAtText}${marksText}`.trimEnd() : ''
-    case 'endAfterFlush':
-    case 'failedAfterFlush':
-      return ` ${startedAtText}耗时=${entry.durationMs}ms`
-    default:
-      return ''
-  }
+function assignOptional(obj: Record<string, unknown>, key: string, value: unknown) {
+  if (value !== undefined) obj[key] = value
 }
 
-function buildJsonObject(entry: LogEntry, shortKeys: boolean, merge?: MergeInfo): Record<string, unknown> {
+function buildJsonObject(entry: FormattableEntry, shortKeys: boolean, merge?: MergeInfo): Record<string, unknown> {
+  const v1 = entry.schemaVersion === 1
   const obj: Record<string, unknown> = shortKeys
     ? { v: entry.schemaVersion, t: entry.ts, l: entry.level, m: entry.module }
     : {
@@ -102,52 +82,55 @@ function buildJsonObject(entry: LogEntry, shortKeys: boolean, merge?: MergeInfo)
         level: entry.level,
         module: entry.module,
       }
-  if (entry.event !== undefined) obj[shortKeys ? 'e' : 'event'] = entry.event
-  if (entry.scope !== undefined) obj[shortKeys ? 'sc' : 'scope'] = entry.scope
+  assignOptional(obj, shortKeys ? 'e' : 'event', entry.event)
+  assignOptional(obj, shortKeys ? 'sc' : 'scope', entry.scope)
   obj.msg = entry.msg
+  assignOptional(obj, shortKeys ? 'tid' : 'traceId', entry.traceId)
 
-  const key = shortKeys
-    ? { traceId: 'tid', spanId: 'sid', parentSpanId: 'psid', owner: 'o', durationMs: 'dur', sanitized: 'san', taskPhase: 'tph' }
-    : {
-        traceId: 'traceId',
-        spanId: 'spanId',
-        parentSpanId: 'parentSpanId',
-        owner: 'owner',
-        durationMs: 'durationMs',
-        sanitized: 'sanitized',
-        taskPhase: 'taskPhase',
-      }
-
-  if (entry.traceId !== undefined) obj[key.traceId] = entry.traceId
-  if (entry.spanId !== undefined) obj[key.spanId] = entry.spanId
-  if (entry.parentSpanId !== undefined) obj[key.parentSpanId] = entry.parentSpanId
-  if (entry.owner !== undefined) obj[key.owner] = entry.owner
-  if (entry.data !== undefined) obj.data = entry.data
-  if (entry.durationMs !== undefined) obj[key.durationMs] = entry.durationMs
-  if (entry.sanitized !== undefined) obj[key.sanitized] = entry.sanitized
-  if (entry.taskPhase !== undefined) obj[key.taskPhase] = entry.taskPhase
+  if (v1) {
+    const legacy = entry as ParsedLogEntry
+    const key = shortKeys
+      ? { spanId: 'sid', parentSpanId: 'psid', owner: 'o', durationMs: 'dur', sanitized: 'san', taskPhase: 'tph' }
+      : {
+          spanId: 'spanId',
+          parentSpanId: 'parentSpanId',
+          owner: 'owner',
+          durationMs: 'durationMs',
+          sanitized: 'sanitized',
+          taskPhase: 'taskPhase',
+        }
+    assignOptional(obj, key.spanId, legacy.spanId)
+    assignOptional(obj, key.parentSpanId, legacy.parentSpanId)
+    assignOptional(obj, key.owner, legacy.owner)
+    if (legacy.data !== undefined) obj.data = legacy.data
+    assignOptional(obj, key.durationMs, legacy.durationMs)
+    assignOptional(obj, key.sanitized, legacy.sanitized)
+    assignOptional(obj, key.taskPhase, legacy.taskPhase)
+  } else if (entry.data !== undefined) {
+    obj[shortKeys ? 'd' : 'data'] = entry.data
+  }
 
   if (merge && merge.count > 1) {
     obj.cnt = merge.count
     obj.gap = merge.gapMs
-    obj.occurredAt = merge.occurredAt
+    // v2 短键用 at；v1 以及 v2 长键仍写 occurredAt。
+    obj[shortKeys && !v1 ? 'at' : 'occurredAt'] = merge.occurredAt
   }
 
   return obj
 }
 
 /**
- * 格式化一行。第二参为 `{ format, shortKeys }`。
- * 缺省 ndjson、完整字段名。
+ * 格式化一行。可接收 v2 写入记录，也可接收解析后的历史记录。
+ * 缺省 ndjson + 短键。hybrid 前缀只保留时间、级别、模块、scope、event、msg 和合并后缀。
  */
-export function formatLine(entry: LogEntry, options?: LineFormatOptions, merge?: MergeInfo): string {
+export function formatLine(entry: FormattableEntry, options?: LineFormatOptions, merge?: MergeInfo): string {
   const resolved = resolveLineFormat(options)
   const json = JSON.stringify(buildJsonObject(entry, resolved.shortKeys, merge))
   if (resolved.format === 'ndjson') return json
 
   const moduleLabel = entry.scope ? `[${entry.module}:${entry.scope}]` : `[${entry.module}]`
   let prefix = [formatTimestamp(entry.ts), entry.level, moduleLabel, entry.event, entry.msg].filter(Boolean).join(' ')
-  if (entry.taskPhase) prefix += buildTaskSuffix(entry)
   if (merge && merge.count > 1) prefix += mergeSuffixText(merge)
   return `${sanitizePrefix(prefix)}\t${json}`
 }
@@ -161,57 +144,11 @@ function extractJsonText(line: string): string | null {
   return line.slice(idx)
 }
 
-function readField(parsed: Record<string, unknown>, longName: string, shortName: string): unknown {
-  return parsed[longName] !== undefined ? parsed[longName] : parsed[shortName]
-}
-
-function toMergeInfo(parsed: Record<string, unknown>): MergeInfo | undefined {
-  if (typeof parsed.cnt !== 'number' || typeof parsed.gap !== 'number') return undefined
-  const occurredAt = Array.isArray(parsed.occurredAt) ? parsed.occurredAt.filter((v): v is number => typeof v === 'number') : []
-  return { count: parsed.cnt, gapMs: parsed.gap, occurredAt }
-}
-
-function toEntry(parsed: Record<string, unknown>): LogEntry | null {
-  const schemaVersion = readField(parsed, 'schemaVersion', 'v')
-  if (schemaVersion === undefined) return null
-
-  const entry: LogEntry = {
-    schemaVersion: schemaVersion as LogEntry['schemaVersion'],
-    ts: readField(parsed, 'ts', 't') as number,
-    level: readField(parsed, 'level', 'l') as LogEntry['level'],
-    module: readField(parsed, 'module', 'm') as LogEntry['module'],
-    msg: typeof parsed.msg === 'string' ? parsed.msg : '',
-  }
-
-  const event = readField(parsed, 'event', 'e')
-  if (typeof event === 'string') entry.event = event
-  const scope = readField(parsed, 'scope', 'sc')
-  if (typeof scope === 'string') entry.scope = scope
-
-  const traceId = readField(parsed, 'traceId', 'tid')
-  if (traceId !== undefined) entry.traceId = traceId as string
-  const spanId = readField(parsed, 'spanId', 'sid')
-  if (spanId !== undefined) entry.spanId = spanId as string
-  const parentSpanId = readField(parsed, 'parentSpanId', 'psid')
-  if (parentSpanId !== undefined) entry.parentSpanId = parentSpanId as string
-  const owner = readField(parsed, 'owner', 'o')
-  if (owner !== undefined) entry.owner = owner as number
-  if (parsed.data !== undefined) entry.data = parsed.data as Record<string, unknown>
-  const durationMs = readField(parsed, 'durationMs', 'dur')
-  if (durationMs !== undefined) entry.durationMs = durationMs as number
-  const sanitized = readField(parsed, 'sanitized', 'san')
-  if (sanitized !== undefined) entry.sanitized = sanitized as boolean
-  const taskPhase = readField(parsed, 'taskPhase', 'tph')
-  if (taskPhase !== undefined) entry.taskPhase = taskPhase as LogEntry['taskPhase']
-
-  return entry
-}
-
 /**
- * 一次 JSON.parse，同时得到记录和合并元信息。
+ * 一次 JSON.parse，按 schemaVersion 分发到 v1 / v2 / 未来版本解析器。
  * 以 `{` 开头的行整行解析；否则优先用最后一个 `\t{` 切开，没有制表符时退回第一个 `{`（旧日志）。
  */
-export function parseLineWithMeta(line: string): { entry: LogEntry; mergeInfo?: MergeInfo } | null {
+export function parseLineWithMeta(line: string): { entry: ParsedLogEntry; mergeInfo?: MergeInfo } | null {
   const trimmed = line.trim()
   if (!trimmed) return null
   const jsonText = extractJsonText(trimmed)
@@ -226,13 +163,15 @@ export function parseLineWithMeta(line: string): { entry: LogEntry; mergeInfo?: 
     return null
   }
 
-  const entry = toEntry(parsed)
-  if (!entry) return null
-  const mergeInfo = toMergeInfo(parsed)
-  return mergeInfo ? { entry, mergeInfo } : { entry }
+  const version = readField(parsed, 'schemaVersion', 'v')
+  if (typeof version !== 'number') return null
+  if (version === 1) return parseV1(parsed)
+  if (version === 2) return parseV2(parsed)
+  if (version > 2) return parseFuture(parsed, version)
+  return null
 }
 
-export function parseLine(line: string): LogEntry | null {
+export function parseLine(line: string): ParsedLogEntry | null {
   return parseLineWithMeta(line)?.entry ?? null
 }
 

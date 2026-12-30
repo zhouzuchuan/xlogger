@@ -1,20 +1,17 @@
 /**
- * 主进程日志枢纽。一个 hub 持有一份文件流、一份缓冲区和一份任务表。
- * flush / flushSync 只落盘，不结束任务。退出或崩溃请用 shutdownSync / flushActiveTasks。
+ * 主进程日志枢纽。一个 hub 持有一份文件流和一份缓冲区。
+ * flush / flushSync / shutdownSync 只落盘。
  * 开关不写宿主配置目录，变更通过 onEnabledChange / onRealtimeChange 交给宿主自己持久化。
  */
 import {
   CreateLoggerOptions,
-  FlushTasksOptions,
   LineFormat,
   LogEntry,
   LogLevel,
   LogSDKOptions,
   Logger,
-  TaskManager,
   createLogBuffer,
   createLogger,
-  createTaskManager,
   shouldEmitLevel,
 } from '@xlogger/core'
 import { CleanupOptions, FileSinkOptions, cleanupAndCompressOldLogs, createFileSink } from './fileSink'
@@ -36,6 +33,7 @@ export interface ElectronLoggerHubOptions {
   /** setRealtime 生效后通知宿主。宿主自己决定是否落盘；抛错不影响开关。 */
   onRealtimeChange?: (realtime: boolean) => void
   format?: LineFormat
+  /** 缺省 true，与 core 的 v2 短键落盘一致。显式 false 输出长键。 */
   shortKeys?: boolean
   formatValue?: LogSDKOptions['formatValue']
   sanitize?: LogSDKOptions['sanitize']
@@ -57,12 +55,9 @@ export interface ElectronLoggerHubOptions {
     flushIntervalMs?: number
     maxLineLength?: number
   }
-  /** 不传则本 hub 创建自己的 TaskManager，不会占用全局单例。 */
-  taskManager?: TaskManager
 }
 
 export interface ElectronLoggerHub {
-  readonly taskManager: TaskManager
   createLogger(options: CreateLoggerOptions): Logger
   /**
    * 同一 module + scope 复用同一个 logger。
@@ -71,17 +66,12 @@ export interface ElectronLoggerHub {
   getModuleLogger(module: string, scope?: string): Logger
   /** 写入外部进程已经组装好的记录，并走本 hub 的 sanitize / onEmit。 */
   ingestExternalEntry(entry: LogEntry): void
-  /** 异步落盘。不结束任何任务。 */
+  /** 异步落盘。 */
   flush(): Promise<void>
-  /** 同步落盘。不调用 flushActiveTasks。 */
+  /** 同步落盘。 */
   flushSync(): void
-  /** 把本 hub 未完成的任务补记进缓冲区。返回补记条数。 */
-  flushActiveTasks(reason: string, options?: FlushTasksOptions): number
-  /**
-   * 退出或崩溃专用：先补记未完成任务，再同步落盘。
-   * 缺省原因是「应用退出」。
-   */
-  shutdownSync(reason?: string, options?: FlushTasksOptions): void
+  /** 退出或崩溃专用：同步刷盘当前缓冲区。 */
+  shutdownSync(): void
   getRealtime(): boolean
   setRealtime(value?: boolean): boolean
   getEnabled(): boolean
@@ -152,7 +142,6 @@ export function createElectronLoggerHub(options: ElectronLoggerHubOptions): Elec
   const formatValue = options.formatValue
   const sanitize = options.sanitize
   const onEmit = composeOnEmit(options)
-  const taskManager = options.taskManager ?? createTaskManager()
   const moduleLoggers = new Map<string, Logger>()
 
   const buffer = createLogBuffer({
@@ -193,10 +182,9 @@ export function createElectronLoggerHub(options: ElectronLoggerHubOptions): Elec
     publish(next)
   }
 
-  const loggerSdk = { formatValue, sanitize, taskManager }
+  const loggerSdk = { formatValue, sanitize }
 
   const hub: ElectronLoggerHub = {
-    taskManager,
     createLogger(loggerOptions) {
       return createLogger(loggerOptions, publish, loggerSdk)
     },
@@ -217,11 +205,7 @@ export function createElectronLoggerHub(options: ElectronLoggerHubOptions): Elec
     flushSync() {
       buffer.flushSync()
     },
-    flushActiveTasks(reason, flushOptions) {
-      return taskManager.flushActiveTasks(reason, flushOptions)
-    },
-    shutdownSync(reason, flushOptions) {
-      taskManager.flushActiveTasks(reason ?? '应用退出', flushOptions)
+    shutdownSync() {
       buffer.flushSync()
     },
     getRealtime() {

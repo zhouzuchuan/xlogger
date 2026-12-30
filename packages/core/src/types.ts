@@ -1,10 +1,12 @@
 /**
  * 日志 Schema。落盘细节在 formatter.ts；这里只定义逻辑记录和公开调用契约。
+ *
+ * LogEntry 是 v2 写入模型（9 个字段）。ParsedLogEntry 是解析结果，
+ * 保留真实 schemaVersion，并带上 v1 历史可选字段，供桌面端读取旧日志。
  */
-import type { TraceContext } from './browserContext'
 
-/** 当前 Schema 版本。字段变更时递增。 */
-export const CURRENT_SCHEMA_VERSION = 1 as const
+/** 当前写入 Schema 版本。字段变更时递增。 */
+export const CURRENT_SCHEMA_VERSION = 2 as const
 
 /** I=信息，W=警告，E=错误 */
 export type LogLevel = 'I' | 'W' | 'E'
@@ -25,13 +27,12 @@ export const LOG_MODULES = ['NET', 'IM', 'UI', 'SYNC', 'PERF', 'CRASH', 'SYSTEM'
 export type ModuleType = string
 
 /**
- * 任务阶段。formatter 用它决定可读前缀里的展示后缀；解析只读 JSON，不反推前缀。
+ * v1 任务阶段。v2 写入不再产生该字段；解析 v1 历史日志时仍原样保留。
  */
 export type TaskPhase = 'end' | 'failed' | 'incomplete' | 'stillRunning' | 'progress' | 'endAfterFlush' | 'failedAfterFlush'
 
-/** 一条结构化日志。msg 始终是完整原文，换行不折叠。 */
-export interface LogEntry {
-  schemaVersion: typeof CURRENT_SCHEMA_VERSION
+/** v1 / v2 都有的业务字段。schemaVersion 由具体类型收窄。 */
+interface LogFields {
   /** 毫秒时间戳 */
   ts: number
   level: LogLevel
@@ -41,19 +42,43 @@ export interface LogEntry {
   /** 可选子来源，如 window、main_view、downloadWorker。 */
   scope?: string
   traceId?: string
+  data?: Record<string, unknown>
+  /** 完整原文，换行不折叠。 */
+  msg: string
+}
+
+/** v2 写入记录。只有这 9 个字段会进入新日志。 */
+export interface LogEntry extends LogFields {
+  schemaVersion: typeof CURRENT_SCHEMA_VERSION
+}
+
+/**
+ * 解析结果。schemaVersion 保留文件里的真实版本。
+ * spanId / parentSpanId / taskPhase / durationMs / owner / sanitized 只来自 v1 历史日志。
+ */
+export interface ParsedLogEntry extends LogFields {
+  schemaVersion: number
   spanId?: string
   parentSpanId?: string
-  /** 窗口 / webContents id */
+  /** 窗口 / webContents id。仅 v1。 */
   owner?: number
-  data?: Record<string, unknown>
   durationMs?: number
-  msg: string
   sanitized?: boolean
   taskPhase?: TaskPhase
 }
 
+/** v1 历史记录的解析视图。 */
+export type LogEntryV1 = ParsedLogEntry & { schemaVersion: 1 }
+
+/** v2 记录的解析视图，与写入类型字段相同。 */
+export type LogEntryV2 = LogEntry
+
 export function isModuleType(value: unknown): value is ModuleType {
   return typeof value === 'string' && value.length > 0
+}
+
+export function isLogLevel(value: unknown): value is LogLevel {
+  return value === 'I' || value === 'W' || value === 'E'
 }
 
 /**
@@ -70,39 +95,11 @@ export interface LogSDKOptions {
 
 export interface CreateLoggerOptions {
   module: ModuleType
-  /** Electron 多窗口场景的 webContents id */
-  owner?: number
   /** 绑定到该 logger 的默认子来源，写入每条记录的 scope。 */
   scope?: string
 }
 
-export type MarkFn = (text: string, data?: Record<string, unknown>) => void
-
-/** logger.task() 的可选参数。id 用于同一 owner+module 下的重入检测。 */
-export interface TaskCallOptions {
-  id?: string
-  owner?: number
-}
-
-/** startTask() 的可选参数。scope 参与 owner+scope+id 查找，缺省时用 logger 的 scope，再退回 module。 */
-export interface ManualTaskStartOptions {
-  id?: string
-  owner?: number
-  tag?: string
-  startedAt?: number
-  scope?: string
-}
-
-/** 手动任务结束时的失败描述。null / undefined 表示成功。 */
-export type TaskEndError = { code?: unknown; message?: unknown } | Error | null
-
-export interface ManualTaskHandle {
-  readonly taskId: string
-  mark(text: string, data?: Record<string, unknown>, at?: number): void
-  end(error?: TaskEndError, at?: number): void
-}
-
-/** Node / Electron logger。上下文由 AsyncLocalStorage 自动传递。 */
+/** Node / Electron logger。traceId 由 AsyncLocalStorage 自动传递。 */
 export interface Logger {
   info(msg: string, data?: Record<string, unknown>): void
   info(event: string, msg: string, data?: Record<string, unknown>): void
@@ -110,29 +107,24 @@ export interface Logger {
   warn(event: string, msg: string, data?: Record<string, unknown>): void
   error(msg: string, data?: Record<string, unknown>): void
   error(event: string, msg: string, data?: Record<string, unknown>): void
-  /**
-   * 自动闭包任务。Node 下走 AsyncLocalStorage。
-   * 正常结束只落一行；崩溃补偿由 TaskManager.flushActiveTasks 补记。
-   */
-  task<T>(key: string, fn: (mark: MarkFn) => Promise<T> | T, options?: TaskCallOptions): Promise<T>
-  /** 手动三步任务，供跨进程 IPC 驱动。与 task() 共享同一个 TaskManager。 */
-  startTask(key: string, options?: ManualTaskStartOptions): ManualTaskHandle
-  /** 在指定 traceId 的新链路里运行 fn，不继承外层上下文。 */
+  /** 开启新链路，生成高熵 traceId 传给 fn。嵌套 info/warn/error 自动带上该 id。 */
+  withTrace<T>(fn: (traceId: string) => T): T
+  /** 用指定 traceId 运行，不沿用外层。适用于 IPC 接收端和崩溃 dumpId 关联。 */
   withTraceId<T>(traceId: string, fn: () => T): T
 }
 
 /**
- * 浏览器 logger。没有 AsyncLocalStorage，嵌套任务必须显式传递 context。
- * 产出的 LogEntry 字段与 Node 版一致（含 taskPhase）。
+ * 浏览器 / RN logger。没有 AsyncLocalStorage，traceId 由调用方显式传入。
  */
 export interface BrowserLogger {
-  info(msg: string, data?: Record<string, unknown>, ctx?: TraceContext): void
-  info(event: string, msg: string, data?: Record<string, unknown>, ctx?: TraceContext): void
-  warn(msg: string, data?: Record<string, unknown>, ctx?: TraceContext): void
-  warn(event: string, msg: string, data?: Record<string, unknown>, ctx?: TraceContext): void
-  error(msg: string, data?: Record<string, unknown>, ctx?: TraceContext): void
-  error(event: string, msg: string, data?: Record<string, unknown>, ctx?: TraceContext): void
-  task<T>(key: string, fn: (mark: MarkFn, ctx: TraceContext) => Promise<T> | T, parentContext?: TraceContext): Promise<T>
-  startTask(key: string, options?: ManualTaskStartOptions): ManualTaskHandle
-  withTraceId<T>(traceId: string, fn: (ctx: TraceContext) => T): T
+  info(msg: string, data?: Record<string, unknown>, traceId?: string): void
+  info(event: string, msg: string, data?: Record<string, unknown>, traceId?: string): void
+  warn(msg: string, data?: Record<string, unknown>, traceId?: string): void
+  warn(event: string, msg: string, data?: Record<string, unknown>, traceId?: string): void
+  error(msg: string, data?: Record<string, unknown>, traceId?: string): void
+  error(event: string, msg: string, data?: Record<string, unknown>, traceId?: string): void
+  /** 生成高熵 traceId 并传给 fn。fn 内的日志需要把该 id 传给 info/warn/error。 */
+  withTrace<T>(fn: (traceId: string) => T): T
+  /** 用指定 traceId 调用 fn。fn 内的日志需要把该 id 传给 info/warn/error。 */
+  withTraceId<T>(traceId: string, fn: (traceId: string) => T): T
 }

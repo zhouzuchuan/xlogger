@@ -53,3 +53,4 @@ jobs:
       - run: npm install --global npm@8.19.4
       - run: node scripts/test-package.cjs
       - run: node packages/adapter-electron/test/integration.cjs
+      - run: node packages/adapter-react-native/test/integration.cjs
