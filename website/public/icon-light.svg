@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <linearGradient id="bg-light" x1="160" y1="100" x2="864" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#eceef2"/>
+    </linearGradient>
+    <filter id="drop-light" x="40" y="60" width="944" height="944" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="24" stdDeviation="26" flood-color="#090a0d" flood-opacity="0.18"/>
+    </filter>
+  </defs>
+
+  <g filter="url(#drop-light)">
+    <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg-light)"/>
+    <rect x="101.5" y="101.5" width="821" height="821" rx="183.5" stroke="#090a0d" stroke-opacity="0.09" stroke-width="3"/>
+  </g>
+
+  <g transform="translate(100 100) scale(12.875)">
+    <line x1="49" y1="15" x2="42" y2="22" stroke="#090a0d" stroke-opacity="0.34" stroke-width="5.6" stroke-linecap="round"/>
+    <line x1="15" y1="49" x2="22" y2="42" stroke="#090a0d" stroke-opacity="0.34" stroke-width="5.6" stroke-linecap="round"/>
+    <line x1="13.5" y1="13.5" x2="22" y2="22" stroke="#090a0d" stroke-width="5.6" stroke-linecap="round"/>
+    <line x1="50.5" y1="50.5" x2="42" y2="42" stroke="#090a0d" stroke-width="5.6" stroke-linecap="round"/>
+    <circle cx="32" cy="32" r="6.2" stroke="#090a0d" stroke-width="2.6"/>
+    <circle cx="32" cy="32" r="2.3" fill="#090a0d"/>
+  </g>
+</svg>

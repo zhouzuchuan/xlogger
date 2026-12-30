@@ -1,0 +1,433 @@
+/* ==========================================================================
+   XLogger Website Theme — Apple/macOS Frosted-Glass Light & Dark System
+   承袭 xlogger-desktop/src/renderer/theme.ts 的视觉基因与 5 色日志语义系统
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+
+  /* ── Surface & Canvas ── */
+  --xl-canvas: #ffffff;
+  --xl-sidebar: #f5f6f8;
+  --xl-surface: #fafbfc;
+  --xl-elevated: #ffffff;
+  --xl-well: #eef0f4;
+
+  /* ── Translucent Frosted Materials ── */
+  --xl-glass: rgba(255, 255, 255, 0.78);
+  --xl-glass-heavy: rgba(255, 255, 255, 0.88);
+  --xl-glass-subtle: rgba(255, 255, 255, 0.68);
+  --xl-glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.78);
+
+  /* ── Interactive & Borders ── */
+  --xl-hover: rgba(15, 23, 42, 0.045);
+  --xl-active: rgba(0, 122, 255, 0.11);
+  --xl-active-ring: rgba(0, 122, 255, 0.36);
+  --xl-selected-bg: rgba(0, 122, 255, 0.075);
+  --xl-selected-border: rgba(0, 122, 255, 0.24);
+  --xl-border: rgba(15, 23, 42, 0.085);
+  --xl-border-strong: rgba(15, 23, 42, 0.15);
+
+  /* ── Typography Colors ── */
+  --xl-text: #0f172a;
+  --xl-text-bright: #020617;
+  --xl-text-secondary: #475569;
+  --xl-text-muted: #64748b;
+  --xl-text-dim: rgba(100, 116, 139, 0.5);
+
+  /* ── 5-Color Semantic Log Badges (info / warn / error / mark / crash) ── */
+  --xl-info: #0284c7;
+  --xl-info-bg: rgba(2, 132, 199, 0.10);
+  --xl-info-border: rgba(2, 132, 199, 0.24);
+
+  --xl-warn: #d97706;
+  --xl-warn-bg: rgba(217, 119, 6, 0.10);
+  --xl-warn-border: rgba(217, 119, 6, 0.28);
+
+  --xl-error: #dc2626;
+  --xl-error-bg: rgba(220, 38, 38, 0.08);
+  --xl-error-border: rgba(220, 38, 38, 0.26);
+  --xl-error-text: #b91c1c;
+
+  --xl-mark: #0891b2;
+  --xl-mark-bg: rgba(8, 145, 178, 0.10);
+  --xl-mark-border: rgba(8, 145, 178, 0.28);
+
+  --xl-crash: #9333ea;
+  --xl-crash-bg: rgba(147, 51, 234, 0.09);
+  --xl-crash-border: rgba(147, 51, 234, 0.26);
+
+  /* ── Accent & Depth ── */
+  --xl-accent: #007aff;
+  --xl-accent-hover: #0066d6;
+  --xl-accent-soft: rgba(0, 122, 255, 0.10);
+  --xl-axis-line: rgba(15, 23, 42, 0.11);
+  --xl-code-bg: #f4f6f8;
+  --xl-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06), 0 0 0 0.5px rgba(15, 23, 42, 0.05);
+  --xl-shadow-md: 0 10px 28px -8px rgba(15, 23, 42, 0.10), 0 2px 8px -2px rgba(15, 23, 42, 0.05);
+  --xl-shadow-lg: 0 18px 44px -10px rgba(15, 23, 42, 0.14), 0 4px 12px -2px rgba(15, 23, 42, 0.06);
+  --xl-shadow-float: 0 24px 56px -12px rgba(15, 23, 42, 0.18), 0 6px 16px -4px rgba(15, 23, 42, 0.08), 0 0 0 0.5px rgba(15, 23, 42, 0.08);
+
+  /* ── Motion Curves ── */
+  --xl-spring-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --xl-spring-snappy: cubic-bezier(0.2, 0.9, 0.25, 1);
+
+  /* ── Typography ── */
+  --xl-font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'PingFang SC', 'Inter', 'Microsoft YaHei', sans-serif;
+  --xl-font-mono: 'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Monaco, Consolas, monospace;
+
+  /* ── Hero Ambient Mesh ── */
+  --xl-hero-glow-1: rgba(0, 122, 255, 0.12);
+  --xl-hero-glow-2: rgba(8, 145, 178, 0.09);
+
+  /* ── Map onto VitePress tokens ── */
+  --vp-font-family-base: var(--xl-font-ui);
+  --vp-font-family-mono: var(--xl-font-mono);
+  --vp-c-bg: var(--xl-canvas);
+  --vp-c-bg-alt: var(--xl-sidebar);
+  --vp-c-bg-elv: var(--xl-elevated);
+  --vp-c-bg-soft: var(--xl-surface);
+  --vp-c-text-1: var(--xl-text);
+  --vp-c-text-2: var(--xl-text-secondary);
+  --vp-c-text-3: var(--xl-text-muted);
+  --vp-c-border: var(--xl-border-strong);
+  --vp-c-divider: var(--xl-border);
+  --vp-c-gutter: var(--xl-border);
+  --vp-c-brand-1: var(--xl-accent);
+  --vp-c-brand-2: var(--xl-accent-hover);
+  --vp-c-brand-3: var(--xl-accent);
+  --vp-c-brand-soft: var(--xl-accent-soft);
+  --vp-nav-bg-color: var(--xl-glass);
+  --vp-local-nav-bg-color: var(--xl-glass);
+  --vp-code-block-bg: var(--xl-code-bg);
+  --vp-code-tab-bg: var(--xl-surface);
+  --vp-button-brand-bg: var(--xl-accent);
+  --vp-button-brand-hover-bg: var(--xl-accent-hover);
+  --vp-button-brand-active-bg: var(--xl-accent-hover);
+}
+
+html.dark {
+  color-scheme: dark;
+
+  --xl-canvas: #0b0d11;
+  --xl-sidebar: #0e1117;
+  --xl-surface: #11151c;
+  --xl-elevated: #181d26;
+  --xl-well: #080a0e;
+
+  --xl-glass: rgba(17, 21, 28, 0.78);
+  --xl-glass-heavy: rgba(20, 24, 33, 0.88);
+  --xl-glass-subtle: rgba(24, 29, 39, 0.70);
+  --xl-glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.085);
+
+  --xl-hover: rgba(255, 255, 255, 0.05);
+  --xl-active: rgba(10, 132, 255, 0.16);
+  --xl-active-ring: rgba(10, 132, 255, 0.44);
+  --xl-selected-bg: rgba(10, 132, 255, 0.13);
+  --xl-selected-border: rgba(10, 132, 255, 0.32);
+  --xl-border: rgba(255, 255, 255, 0.08);
+  --xl-border-strong: rgba(255, 255, 255, 0.15);
+
+  --xl-text: #e5e9f0;
+  --xl-text-bright: #f5f7fa;
+  --xl-text-secondary: #94a3b8;
+  --xl-text-muted: #7b889c;
+  --xl-text-dim: rgba(148, 163, 184, 0.42);
+
+  --xl-info: #38bdf8;
+  --xl-info-bg: rgba(56, 189, 248, 0.14);
+  --xl-info-border: rgba(56, 189, 248, 0.28);
+
+  --xl-warn: #fbbf24;
+  --xl-warn-bg: rgba(245, 158, 11, 0.14);
+  --xl-warn-border: rgba(245, 158, 11, 0.30);
+
+  --xl-error: #ff453a;
+  --xl-error-bg: rgba(255, 69, 58, 0.13);
+  --xl-error-border: rgba(255, 69, 58, 0.32);
+  --xl-error-text: #fecaca;
+
+  --xl-mark: #22d3ee;
+  --xl-mark-bg: rgba(6, 182, 212, 0.14);
+  --xl-mark-border: rgba(6, 182, 212, 0.28);
+
+  --xl-crash: #bf5af2;
+  --xl-crash-bg: rgba(191, 90, 242, 0.14);
+  --xl-crash-border: rgba(191, 90, 242, 0.32);
+
+  --xl-accent: #0a84ff;
+  --xl-accent-hover: #409cff;
+  --xl-accent-soft: rgba(10, 132, 255, 0.16);
+  --xl-axis-line: rgba(255, 255, 255, 0.09);
+  --xl-code-bg: #0e1218;
+  --xl-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.38), 0 0 0 0.5px rgba(255, 255, 255, 0.05);
+  --xl-shadow-md: 0 14px 34px -8px rgba(0, 0, 0, 0.52), 0 2px 10px rgba(0, 0, 0, 0.32);
+  --xl-shadow-lg: 0 22px 48px -8px rgba(0, 0, 0, 0.62), 0 4px 14px rgba(0, 0, 0, 0.38);
+  --xl-shadow-float: 0 28px 64px -10px rgba(0, 0, 0, 0.72), 0 8px 20px -4px rgba(0, 0, 0, 0.44), 0 0 0 0.5px rgba(255, 255, 255, 0.10);
+
+  --xl-hero-glow-1: rgba(10, 132, 255, 0.16);
+  --xl-hero-glow-2: rgba(34, 211, 238, 0.10);
+}
+
+/* ── Global Base & Optical Typography ── */
+html {
+  accent-color: var(--xl-accent);
+  font-optical-sizing: auto;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.xl-mono,
+code,
+pre {
+  font-family: var(--xl-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Translucent Frosted Top Navbar (macOS Chrome) ── */
+.VPNavBar {
+  background-color: var(--xl-glass) !important;
+  backdrop-filter: blur(22px) saturate(185%);
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  border-bottom: 1px solid var(--xl-border) !important;
+}
+
+.VPNavBar.has-sidebar .content-body,
+.VPNavBar:not(.top) .content-body,
+.VPNavBar .wrapper,
+.VPNavBar .content {
+  background-color: transparent !important;
+}
+
+.VPNavBar .divider {
+  display: none;
+}
+
+.VPNavBarTitle .logo {
+  border-radius: 6px;
+}
+
+/* ── Full-bleed Custom Page Layout for Home & Download ── */
+.xl-page .VPContent {
+  padding-bottom: 0;
+}
+
+.xl-page .VPFooter {
+  border-top: 1px solid var(--xl-border);
+  background: var(--xl-surface);
+}
+
+/* ── Shared Design Primitives ── */
+.xl-shell {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding-inline: 24px;
+}
+
+@media (max-width: 640px) {
+  .xl-shell {
+    padding-inline: 16px;
+  }
+}
+
+.xl-glass-card {
+  background: var(--xl-glass);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid var(--xl-border);
+  border-radius: 16px;
+  box-shadow: var(--xl-shadow-md), var(--xl-glass-edge);
+}
+
+.xl-surface-card {
+  background: var(--xl-surface);
+  border: 1px solid var(--xl-border);
+  border-radius: 16px;
+  box-shadow: var(--xl-shadow-sm);
+}
+
+/* ── 5-Color Semantic Log Level Capsules ── */
+.xl-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-family: var(--xl-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+  border: 1px solid transparent;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.xl-pill-info {
+  color: var(--xl-info);
+  background: var(--xl-info-bg);
+  border-color: var(--xl-info-border);
+}
+
+.xl-pill-warn {
+  color: var(--xl-warn);
+  background: var(--xl-warn-bg);
+  border-color: var(--xl-warn-border);
+}
+
+.xl-pill-error {
+  color: var(--xl-error);
+  background: var(--xl-error-bg);
+  border-color: var(--xl-error-border);
+}
+
+.xl-pill-mark {
+  color: var(--xl-mark);
+  background: var(--xl-mark-bg);
+  border-color: var(--xl-mark-border);
+}
+
+.xl-pill-crash {
+  color: var(--xl-crash);
+  background: var(--xl-crash-bg);
+  border-color: var(--xl-crash-border);
+}
+
+/* ── Buttons with Direct Press Feedback ── */
+.xl-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 20px;
+  border-radius: 12px;
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-decoration: none !important;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition:
+    background-color 140ms var(--xl-spring-ease),
+    border-color 140ms var(--xl-spring-ease),
+    color 140ms var(--xl-spring-ease),
+    box-shadow 140ms var(--xl-spring-ease);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .xl-btn {
+    transition:
+      background-color 140ms var(--xl-spring-ease),
+      border-color 140ms var(--xl-spring-ease),
+      color 140ms var(--xl-spring-ease),
+      box-shadow 140ms var(--xl-spring-ease),
+      transform 110ms var(--xl-spring-snappy);
+  }
+  .xl-btn:active {
+    transform: scale(0.975);
+  }
+}
+
+.xl-btn:focus-visible {
+  outline: 2px solid var(--xl-active-ring);
+  outline-offset: 2px;
+}
+
+.xl-btn-primary {
+  background: var(--xl-accent);
+  color: #ffffff !important;
+  box-shadow: 0 6px 18px -6px rgba(0, 122, 255, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.xl-btn-primary:hover {
+  background: var(--xl-accent-hover);
+  box-shadow: 0 10px 24px -6px rgba(0, 122, 255, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.xl-btn-secondary {
+  background: var(--xl-glass);
+  color: var(--xl-text-bright) !important;
+  border-color: var(--xl-border-strong);
+  box-shadow: var(--xl-shadow-sm), var(--xl-glass-edge);
+  backdrop-filter: blur(14px) saturate(160%);
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+}
+
+.xl-btn-secondary:hover {
+  background: var(--xl-elevated);
+  border-color: var(--xl-accent);
+}
+
+/* ── Section Header Rhythm ── */
+.xl-section {
+  padding-block: 76px;
+}
+
+@media (max-width: 768px) {
+  .xl-section {
+    padding-block: 52px;
+  }
+}
+
+.xl-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--xl-accent);
+  background: var(--xl-accent-soft);
+  border: 1px solid var(--xl-selected-border);
+  margin-bottom: 14px;
+}
+
+.xl-section-title {
+  margin: 0 0 12px;
+  font-size: clamp(1.65rem, 3vw, 2.35rem);
+  font-weight: 700;
+  line-height: 1.18;
+  letter-spacing: -0.025em;
+  color: var(--xl-text-bright);
+  border: none !important;
+  padding: 0 !important;
+}
+
+.xl-section-lead {
+  margin: 0;
+  max-width: 680px;
+  font-size: 16px;
+  line-height: 1.65;
+  color: var(--xl-text-secondary);
+}
+
+/* ── Accessibility: Reduced Transparency & High Contrast ── */
+@media (prefers-reduced-transparency: reduce) {
+  :root,
+  html.dark {
+    --xl-glass: var(--xl-elevated);
+    --xl-glass-heavy: var(--xl-elevated);
+    --xl-glass-subtle: var(--xl-surface);
+  }
+  .VPNavBar,
+  .xl-glass-card,
+  .xl-btn-secondary {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --xl-border: rgba(15, 23, 42, 0.24);
+    --xl-border-strong: rgba(15, 23, 42, 0.42);
+  }
+  html.dark {
+    --xl-border: rgba(255, 255, 255, 0.22);
+    --xl-border-strong: rgba(255, 255, 255, 0.40);
+  }
+}
