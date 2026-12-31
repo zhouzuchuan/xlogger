@@ -100,7 +100,12 @@ const activeId = ref<string>(TABS[0].id)
 const copiedType = ref<'install' | 'code' | null>(null)
 let resetTimer: ReturnType<typeof setTimeout> | undefined
 
-const activeTab = computed(() => TABS.find((t) => t.id === activeId.value) ?? TABS[0])
+const activeIndex = computed(() => {
+  const idx = TABS.findIndex((t) => t.id === activeId.value)
+  return idx >= 0 ? idx : 0
+})
+
+const activeTab = computed(() => TABS[activeIndex.value])
 
 async function copyText(text: string, type: 'install' | 'code') {
   if (typeof navigator === 'undefined' || !navigator.clipboard) return
@@ -125,15 +130,22 @@ function onTabKeydown(event: KeyboardEvent, index: number) {
 </script>
 
 <template>
-  <div class="sdk-card xl-glass-card">
-    <div class="sdk-header">
-      <div class="sdk-tabs" role="tablist" aria-label="4 端 SDK 接入示例">
+  <div class="sdk">
+    <!-- Apple Segmented Control -->
+    <div class="sdk-seg-wrap">
+      <div
+        class="sdk-seg"
+        role="tablist"
+        aria-label="4 端 SDK 接入示例"
+        :style="{ '--seg-idx': activeIndex, '--seg-count': TABS.length }"
+      >
+        <span class="sdk-seg-thumb" aria-hidden="true" />
         <button
           v-for="(tab, idx) in TABS"
           :key="tab.id"
           type="button"
           role="tab"
-          class="sdk-tab"
+          class="sdk-seg-btn xl-pressable"
           :aria-selected="activeId === tab.id"
           @click="activeId = tab.id"
           @keydown="onTabKeydown($event, idx)"
@@ -141,154 +153,242 @@ function onTabKeydown(event: KeyboardEvent, index: number) {
           {{ tab.label }}
         </button>
       </div>
-      <span class="sdk-pkg xl-mono">{{ activeTab.pkg }}</span>
     </div>
 
-    <div class="sdk-install">
-      <code class="sdk-install-cmd xl-mono">$ {{ activeTab.installCmd }}</code>
-      <button type="button" class="sdk-copy-btn" @click="copyText(activeTab.installCmd, 'install')">
-        {{ copiedType === 'install' ? '已复制命令' : '复制安装命令' }}
-      </button>
-    </div>
+    <!-- Rounded 20px Precision Dark Code Surface -->
+    <div class="sdk-stage">
+      <div class="sdk-top">
+        <div class="sdk-top-left">
+          <span class="sdk-lights" aria-hidden="true">
+            <i class="is-r" /><i class="is-y" /><i class="is-g" />
+          </span>
+          <code class="sdk-pkg xl-mono">{{ activeTab.pkg }}</code>
+        </div>
+        <div class="sdk-install">
+          <code class="sdk-install-cmd xl-mono">$ {{ activeTab.installCmd }}</code>
+          <button
+            type="button"
+            class="sdk-copy xl-pressable"
+            :class="{ 'is-copied': copiedType === 'install' }"
+            @click="copyText(activeTab.installCmd, 'install')"
+          >
+            {{ copiedType === 'install' ? '已复制 ✓' : '复制命令' }}
+          </button>
+        </div>
+      </div>
 
-    <div class="sdk-code-wrap">
-      <div class="sdk-code-meta">
+      <div class="sdk-meta">
         <span class="sdk-note">{{ activeTab.runtimeNote }}</span>
-        <button type="button" class="sdk-copy-btn" @click="copyText(activeTab.code, 'code')">
-          {{ copiedType === 'code' ? '已复制代码' : '复制示例' }}
+        <button
+          type="button"
+          class="sdk-copy xl-pressable"
+          :class="{ 'is-copied': copiedType === 'code' }"
+          @click="copyText(activeTab.code, 'code')"
+        >
+          {{ copiedType === 'code' ? '已复制代码 ✓' : '复制代码' }}
         </button>
       </div>
+
       <pre class="sdk-pre xl-mono"><code>{{ activeTab.code }}</code></pre>
     </div>
   </div>
 </template>
 
 <style scoped>
-.sdk-card {
+.sdk {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  max-width: 920px;
+  margin: 0 auto;
+}
+
+/* ── Apple Segmented Control ── */
+.sdk-seg-wrap {
+  display: flex;
+  justify-content: center;
+}
+
+.sdk-seg {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 4px;
+  border-radius: 980px;
+  background: var(--xl-well);
+  width: 100%;
+  max-width: 560px;
+}
+
+.sdk-seg-thumb {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc((100% - 8px) / var(--seg-count, 4));
+  border-radius: 980px;
+  background: var(--xl-elevated);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08), 0 0 0 0.5px rgba(0, 0, 0, 0.05);
+  transform: translateX(calc(var(--seg-idx, 0) * 100%));
+  pointer-events: none;
+}
+
+:global(html.dark) .sdk-seg-thumb {
+  background: #2c2c2e;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sdk-seg-thumb {
+    transition: transform 280ms var(--xl-ease-apple);
+  }
+}
+
+.sdk-seg-btn {
+  position: relative;
+  z-index: 1;
+  padding: 10px 12px;
+  border: none;
+  border-radius: 980px;
+  background: transparent;
+  color: var(--xl-text-secondary);
+  font-size: 13.5px;
+  font-weight: 550;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sdk-seg-btn[aria-selected='true'] {
+  color: var(--xl-text-bright);
+  font-weight: 600;
+}
+
+@media (max-width: 540px) {
+  .sdk-seg {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-radius: 18px;
+  }
+  .sdk-seg-thumb {
+    display: none;
+  }
+  .sdk-seg-btn[aria-selected='true'] {
+    background: var(--xl-elevated);
+    box-shadow: var(--xl-shadow-sm);
+  }
+}
+
+/* ── Dark Precision Code Card (border-radius: 20px) ── */
+.sdk-stage {
+  color-scheme: only dark;
+  border-radius: 20px;
+  background: #161618;
+  color: #f5f5f7;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: var(--xl-shadow-lg);
   overflow: hidden;
 }
 
-.sdk-header {
+.sdk-top {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 16px 0;
-  border-bottom: 1px solid var(--xl-border);
-  background: var(--xl-surface);
+  padding: 14px 20px;
+  background: #1c1c1e;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-.sdk-tabs {
-  display: flex;
-  gap: 4px;
-  overflow-x: auto;
+.sdk-top-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
 }
 
-.sdk-tab {
-  position: relative;
-  flex: none;
-  padding: 10px 14px 12px;
-  border: none;
-  background: transparent;
-  color: var(--xl-text-secondary);
-  font-size: 13.5px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: color 140ms var(--xl-spring-ease);
+.sdk-lights {
+  display: inline-flex;
+  gap: 6px;
 }
 
-.sdk-tab:hover {
-  color: var(--xl-text-bright);
+.sdk-lights i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  display: block;
 }
 
-.sdk-tab[aria-selected='true'] {
-  color: var(--xl-accent);
-}
-
-.v2c-tab:focus-visible,
-.sdk-tab:focus-visible,
-.sdk-copy-btn:focus-visible {
-  outline: 2px solid var(--xl-active-ring);
-  outline-offset: 2px;
-}
-
-.sdk-tab[aria-selected='true']::after {
-  content: '';
-  position: absolute;
-  inset: auto 8px 0;
-  border-bottom: 2.5px solid var(--xl-accent);
-}
+.sdk-lights .is-r { background: #ff5f57; }
+.sdk-lights .is-y { background: #febc2e; }
+.sdk-lights .is-g { background: #28c840; }
 
 .sdk-pkg {
-  font-size: 12px;
-  color: var(--xl-accent);
-  background: var(--xl-accent-soft);
-  border: 1px solid var(--xl-selected-border);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #2997ff;
+  background: rgba(41, 151, 255, 0.14);
   padding: 3px 10px;
   border-radius: 999px;
-  margin-bottom: 10px;
 }
 
 .sdk-install {
-  display: flex;
+  display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: 10px;
-  padding: 10px 16px;
-  background: var(--xl-well);
-  border-bottom: 1px solid var(--xl-border);
 }
 
 .sdk-install-cmd {
   font-size: 12.5px;
-  color: var(--xl-text-bright);
+  color: #d1d1d6;
   background: transparent;
   padding: 0;
 }
 
-.sdk-code-wrap {
-  background: var(--xl-code-bg);
-}
-
-.sdk-code-meta {
+.sdk-meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 10px 16px 0;
+  gap: 12px;
+  padding: 14px 22px 0;
 }
 
 .sdk-note {
-  font-size: 12.5px;
-  color: var(--xl-text-secondary);
+  font-size: 13px;
+  color: #a1a1a6;
+  line-height: 1.5;
 }
 
-.sdk-copy-btn {
-  padding: 5px 11px;
-  border-radius: 8px;
-  border: 1px solid var(--xl-border-strong);
-  background: var(--xl-elevated);
-  color: var(--xl-text);
+.sdk-copy {
+  padding: 6px 13px;
+  border-radius: 980px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f5f5f7;
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: border-color 140ms ease, color 140ms ease;
+  white-space: nowrap;
 }
 
-.sdk-copy-btn:hover {
-  border-color: var(--xl-accent);
-  color: var(--xl-accent);
+.sdk-copy:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.sdk-copy.is-copied {
+  color: #30d158;
+  border-color: rgba(48, 209, 88, 0.45);
+  background: rgba(48, 209, 88, 0.12);
 }
 
 .sdk-pre {
   margin: 0;
-  padding: 14px 18px 18px;
-  font-size: 13px;
-  line-height: 1.65;
-  color: var(--xl-text-bright);
+  padding: 18px 22px 24px;
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: #f5f5f7;
   overflow-x: auto;
 }
 </style>

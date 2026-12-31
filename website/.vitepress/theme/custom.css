@@ -1,90 +1,98 @@
 /* ==========================================================================
-   XLogger Website Theme — Apple/macOS Frosted-Glass Light & Dark System
-   承袭 xlogger-desktop/src/renderer/theme.ts 的视觉基因与 5 色日志语义系统
+   XLogger Website Theme — Apple.com Editorial Light & Dark System
+   纯白/浅灰 (#ffffff / #f5f5f7) 与纯黑/深曜石 (#000000 / #111113) 交替叙事系统
    ========================================================================== */
 
 :root {
   color-scheme: light;
 
-  /* ── Surface & Canvas ── */
+  /* ── Apple Surface & Canvas Hierarchy ── */
   --xl-canvas: #ffffff;
-  --xl-sidebar: #f5f6f8;
-  --xl-surface: #fafbfc;
+  --xl-band-alt: #f5f5f7;
+  --xl-sidebar: #f5f5f7;
+  --xl-surface: #f5f5f7;
   --xl-elevated: #ffffff;
-  --xl-well: #eef0f4;
+  --xl-well: #e8e8ed;
 
-  /* ── Translucent Frosted Materials ── */
+  /* ── Translucent Frosted Chrome ── */
+  --xl-nav-glass: rgba(255, 255, 255, 0.72);
   --xl-glass: rgba(255, 255, 255, 0.78);
   --xl-glass-heavy: rgba(255, 255, 255, 0.88);
-  --xl-glass-subtle: rgba(255, 255, 255, 0.68);
-  --xl-glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.78);
+  --xl-glass-subtle: rgba(245, 245, 247, 0.72);
+  --xl-glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.85);
 
-  /* ── Interactive & Borders ── */
-  --xl-hover: rgba(15, 23, 42, 0.045);
-  --xl-active: rgba(0, 122, 255, 0.11);
-  --xl-active-ring: rgba(0, 122, 255, 0.36);
-  --xl-selected-bg: rgba(0, 122, 255, 0.075);
-  --xl-selected-border: rgba(0, 122, 255, 0.24);
-  --xl-border: rgba(15, 23, 42, 0.085);
-  --xl-border-strong: rgba(15, 23, 42, 0.15);
+  /* ── Interactive States & Hairline Dividers ── */
+  --xl-hover: rgba(0, 0, 0, 0.04);
+  --xl-active: rgba(0, 113, 227, 0.10);
+  --xl-active-ring: rgba(0, 113, 227, 0.42);
+  --xl-selected-bg: rgba(0, 113, 227, 0.07);
+  --xl-selected-border: rgba(0, 113, 227, 0.24);
+  --xl-border: rgba(0, 0, 0, 0.08);
+  --xl-border-strong: rgba(0, 0, 0, 0.14);
 
-  /* ── Typography Colors ── */
-  --xl-text: #0f172a;
-  --xl-text-bright: #020617;
-  --xl-text-secondary: #475569;
-  --xl-text-muted: #64748b;
-  --xl-text-dim: rgba(100, 116, 139, 0.5);
+  /* ── Apple Typography Ink ── */
+  --xl-text: #1d1d1f;
+  --xl-text-bright: #1d1d1f;
+  --xl-text-secondary: #6e6e73;
+  --xl-text-muted: #86868b;
+  --xl-text-dim: rgba(110, 110, 115, 0.5);
+
+  /* ── Apple Signature Blue & Gradient ── */
+  --xl-accent: #0071e3;
+  --xl-accent-hover: #0077ed;
+  --xl-accent-soft: rgba(0, 113, 227, 0.10);
+  --xl-link: #0071e3;
+  --xl-link-hover: #0077ed;
+  --xl-display-gradient: linear-gradient(108deg, #0071e3 0%, #0088cc 52%, #0891b2 100%);
 
   /* ── 5-Color Semantic Log Badges (info / warn / error / mark / crash) ── */
-  --xl-info: #0284c7;
-  --xl-info-bg: rgba(2, 132, 199, 0.10);
-  --xl-info-border: rgba(2, 132, 199, 0.24);
+  --xl-info: #0071e3;
+  --xl-info-bg: rgba(0, 113, 227, 0.10);
+  --xl-info-border: rgba(0, 113, 227, 0.22);
 
-  --xl-warn: #d97706;
-  --xl-warn-bg: rgba(217, 119, 6, 0.10);
-  --xl-warn-border: rgba(217, 119, 6, 0.28);
+  --xl-warn: #b45309;
+  --xl-warn-bg: rgba(217, 119, 6, 0.11);
+  --xl-warn-border: rgba(217, 119, 6, 0.26);
 
-  --xl-error: #dc2626;
-  --xl-error-bg: rgba(220, 38, 38, 0.08);
-  --xl-error-border: rgba(220, 38, 38, 0.26);
-  --xl-error-text: #b91c1c;
+  --xl-error: #d92d20;
+  --xl-error-bg: rgba(217, 45, 32, 0.09);
+  --xl-error-border: rgba(217, 45, 32, 0.24);
+  --xl-error-text: #b42318;
 
   --xl-mark: #0891b2;
   --xl-mark-bg: rgba(8, 145, 178, 0.10);
-  --xl-mark-border: rgba(8, 145, 178, 0.28);
+  --xl-mark-border: rgba(8, 145, 178, 0.26);
 
-  --xl-crash: #9333ea;
-  --xl-crash-bg: rgba(147, 51, 234, 0.09);
-  --xl-crash-border: rgba(147, 51, 234, 0.26);
+  --xl-crash: #8b5cf6;
+  --xl-crash-bg: rgba(139, 92, 246, 0.10);
+  --xl-crash-border: rgba(139, 92, 246, 0.25);
 
-  /* ── Accent & Depth ── */
-  --xl-accent: #007aff;
-  --xl-accent-hover: #0066d6;
-  --xl-accent-soft: rgba(0, 122, 255, 0.10);
-  --xl-axis-line: rgba(15, 23, 42, 0.11);
-  --xl-code-bg: #f4f6f8;
-  --xl-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06), 0 0 0 0.5px rgba(15, 23, 42, 0.05);
-  --xl-shadow-md: 0 10px 28px -8px rgba(15, 23, 42, 0.10), 0 2px 8px -2px rgba(15, 23, 42, 0.05);
-  --xl-shadow-lg: 0 18px 44px -10px rgba(15, 23, 42, 0.14), 0 4px 12px -2px rgba(15, 23, 42, 0.06);
-  --xl-shadow-float: 0 24px 56px -12px rgba(15, 23, 42, 0.18), 0 6px 16px -4px rgba(15, 23, 42, 0.08), 0 0 0 0.5px rgba(15, 23, 42, 0.08);
+  /* ── Depth & Diffuse Shadows ── */
+  --xl-axis-line: rgba(0, 0, 0, 0.10);
+  --xl-code-bg: #f5f5f7;
+  --xl-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.04), 0 0 0 0.5px rgba(0, 0, 0, 0.05);
+  --xl-shadow-md: 0 12px 32px -10px rgba(0, 0, 0, 0.08), 0 2px 8px -2px rgba(0, 0, 0, 0.04);
+  --xl-shadow-lg: 0 24px 56px -14px rgba(0, 0, 0, 0.12), 0 6px 16px -4px rgba(0, 0, 0, 0.05);
+  --xl-shadow-float:
+    0 32px 80px -16px rgba(0, 0, 0, 0.18),
+    0 12px 30px -8px rgba(0, 0, 0, 0.09),
+    0 0 0 0.5px rgba(0, 0, 0, 0.08);
 
   /* ── Motion Curves ── */
+  --xl-ease-apple: cubic-bezier(0.22, 1, 0.36, 1);
   --xl-spring-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --xl-spring-snappy: cubic-bezier(0.2, 0.9, 0.25, 1);
 
   /* ── Typography ── */
-  --xl-font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'PingFang SC', 'Inter', 'Microsoft YaHei', sans-serif;
-  --xl-font-mono: 'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Monaco, Consolas, monospace;
+  --xl-font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'PingFang SC', 'Helvetica Neue', 'Inter', 'Microsoft YaHei', sans-serif;
+  --xl-font-mono: 'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Monaco, Consolas, monospace;
 
-  /* ── Hero Ambient Mesh ── */
-  --xl-hero-glow-1: rgba(0, 122, 255, 0.12);
-  --xl-hero-glow-2: rgba(8, 145, 178, 0.09);
-
-  /* ── Map onto VitePress tokens ── */
+  /* ── Map onto VitePress Tokens ── */
+  --vp-nav-height: 52px;
   --vp-font-family-base: var(--xl-font-ui);
   --vp-font-family-mono: var(--xl-font-mono);
   --vp-c-bg: var(--xl-canvas);
-  --vp-c-bg-alt: var(--xl-sidebar);
+  --vp-c-bg-alt: var(--xl-band-alt);
   --vp-c-bg-elv: var(--xl-elevated);
   --vp-c-bg-soft: var(--xl-surface);
   --vp-c-text-1: var(--xl-text);
@@ -97,8 +105,8 @@
   --vp-c-brand-2: var(--xl-accent-hover);
   --vp-c-brand-3: var(--xl-accent);
   --vp-c-brand-soft: var(--xl-accent-soft);
-  --vp-nav-bg-color: var(--xl-glass);
-  --vp-local-nav-bg-color: var(--xl-glass);
+  --vp-nav-bg-color: var(--xl-nav-glass);
+  --vp-local-nav-bg-color: var(--xl-nav-glass);
   --vp-code-block-bg: var(--xl-code-bg);
   --vp-code-tab-bg: var(--xl-surface);
   --vp-button-brand-bg: var(--xl-accent);
@@ -109,64 +117,77 @@
 html.dark {
   color-scheme: dark;
 
-  --xl-canvas: #0b0d11;
-  --xl-sidebar: #0e1117;
-  --xl-surface: #11151c;
-  --xl-elevated: #181d26;
-  --xl-well: #080a0e;
+  /* ── Apple Pure Black & Obsidian Hierarchy ── */
+  --xl-canvas: #000000;
+  --xl-band-alt: #111113;
+  --xl-sidebar: #111113;
+  --xl-surface: #161617;
+  --xl-elevated: #1d1d1f;
+  --xl-well: #242426;
 
-  --xl-glass: rgba(17, 21, 28, 0.78);
-  --xl-glass-heavy: rgba(20, 24, 33, 0.88);
-  --xl-glass-subtle: rgba(24, 29, 39, 0.70);
-  --xl-glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.085);
+  /* ── Dark Frosted Chrome ── */
+  --xl-nav-glass: rgba(0, 0, 0, 0.72);
+  --xl-glass: rgba(22, 22, 23, 0.78);
+  --xl-glass-heavy: rgba(28, 28, 30, 0.88);
+  --xl-glass-subtle: rgba(22, 22, 23, 0.68);
+  --xl-glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 
-  --xl-hover: rgba(255, 255, 255, 0.05);
-  --xl-active: rgba(10, 132, 255, 0.16);
-  --xl-active-ring: rgba(10, 132, 255, 0.44);
-  --xl-selected-bg: rgba(10, 132, 255, 0.13);
-  --xl-selected-border: rgba(10, 132, 255, 0.32);
-  --xl-border: rgba(255, 255, 255, 0.08);
-  --xl-border-strong: rgba(255, 255, 255, 0.15);
+  /* ── Dark Interactive & Borders ── */
+  --xl-hover: rgba(255, 255, 255, 0.06);
+  --xl-active: rgba(41, 151, 255, 0.16);
+  --xl-active-ring: rgba(41, 151, 255, 0.46);
+  --xl-selected-bg: rgba(41, 151, 255, 0.13);
+  --xl-selected-border: rgba(41, 151, 255, 0.34);
+  --xl-border: rgba(255, 255, 255, 0.10);
+  --xl-border-strong: rgba(255, 255, 255, 0.16);
 
-  --xl-text: #e5e9f0;
-  --xl-text-bright: #f5f7fa;
-  --xl-text-secondary: #94a3b8;
-  --xl-text-muted: #7b889c;
-  --xl-text-dim: rgba(148, 163, 184, 0.42);
+  /* ── Dark Typography Ink ── */
+  --xl-text: #f5f5f7;
+  --xl-text-bright: #f5f5f7;
+  --xl-text-secondary: #a1a1a6;
+  --xl-text-muted: #86868b;
+  --xl-text-dim: rgba(161, 161, 166, 0.45);
 
-  --xl-info: #38bdf8;
-  --xl-info-bg: rgba(56, 189, 248, 0.14);
-  --xl-info-border: rgba(56, 189, 248, 0.28);
+  /* ── Apple Bright Blue & Gradient ── */
+  --xl-accent: #2997ff;
+  --xl-accent-hover: #4da9ff;
+  --xl-accent-soft: rgba(41, 151, 255, 0.16);
+  --xl-link: #2997ff;
+  --xl-link-hover: #4da9ff;
+  --xl-display-gradient: linear-gradient(108deg, #2997ff 0%, #5ac8fa 54%, #64d2ff 100%);
 
-  --xl-warn: #fbbf24;
-  --xl-warn-bg: rgba(245, 158, 11, 0.14);
-  --xl-warn-border: rgba(245, 158, 11, 0.30);
+  /* ── 5-Color Semantic Log Badges (Dark) ── */
+  --xl-info: #2997ff;
+  --xl-info-bg: rgba(41, 151, 255, 0.15);
+  --xl-info-border: rgba(41, 151, 255, 0.30);
+
+  --xl-warn: #ffd60a;
+  --xl-warn-bg: rgba(255, 214, 10, 0.14);
+  --xl-warn-border: rgba(255, 214, 10, 0.30);
 
   --xl-error: #ff453a;
-  --xl-error-bg: rgba(255, 69, 58, 0.13);
+  --xl-error-bg: rgba(255, 69, 58, 0.15);
   --xl-error-border: rgba(255, 69, 58, 0.32);
   --xl-error-text: #fecaca;
 
-  --xl-mark: #22d3ee;
-  --xl-mark-bg: rgba(6, 182, 212, 0.14);
-  --xl-mark-border: rgba(6, 182, 212, 0.28);
+  --xl-mark: #5ac8fa;
+  --xl-mark-bg: rgba(90, 200, 250, 0.15);
+  --xl-mark-border: rgba(90, 200, 250, 0.30);
 
   --xl-crash: #bf5af2;
-  --xl-crash-bg: rgba(191, 90, 242, 0.14);
+  --xl-crash-bg: rgba(191, 90, 242, 0.16);
   --xl-crash-border: rgba(191, 90, 242, 0.32);
 
-  --xl-accent: #0a84ff;
-  --xl-accent-hover: #409cff;
-  --xl-accent-soft: rgba(10, 132, 255, 0.16);
-  --xl-axis-line: rgba(255, 255, 255, 0.09);
-  --xl-code-bg: #0e1218;
-  --xl-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.38), 0 0 0 0.5px rgba(255, 255, 255, 0.05);
-  --xl-shadow-md: 0 14px 34px -8px rgba(0, 0, 0, 0.52), 0 2px 10px rgba(0, 0, 0, 0.32);
-  --xl-shadow-lg: 0 22px 48px -8px rgba(0, 0, 0, 0.62), 0 4px 14px rgba(0, 0, 0, 0.38);
-  --xl-shadow-float: 0 28px 64px -10px rgba(0, 0, 0, 0.72), 0 8px 20px -4px rgba(0, 0, 0, 0.44), 0 0 0 0.5px rgba(255, 255, 255, 0.10);
-
-  --xl-hero-glow-1: rgba(10, 132, 255, 0.16);
-  --xl-hero-glow-2: rgba(34, 211, 238, 0.10);
+  /* ── Dark Depth & Diffuse Shadows ── */
+  --xl-axis-line: rgba(255, 255, 255, 0.12);
+  --xl-code-bg: #161617;
+  --xl-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.48), 0 0 0 0.5px rgba(255, 255, 255, 0.06);
+  --xl-shadow-md: 0 16px 36px -10px rgba(0, 0, 0, 0.60), 0 2px 10px rgba(0, 0, 0, 0.35);
+  --xl-shadow-lg: 0 28px 60px -12px rgba(0, 0, 0, 0.72), 0 6px 18px rgba(0, 0, 0, 0.42);
+  --xl-shadow-float:
+    0 36px 90px -14px rgba(0, 0, 0, 0.85),
+    0 12px 32px -6px rgba(0, 0, 0, 0.55),
+    0 0 0 0.5px rgba(255, 255, 255, 0.14);
 }
 
 /* ── Global Base & Optical Typography ── */
@@ -175,6 +196,7 @@ html {
   font-optical-sizing: auto;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
 .xl-mono,
@@ -184,11 +206,12 @@ pre {
   font-variant-numeric: tabular-nums;
 }
 
-/* ── Translucent Frosted Top Navbar (macOS Chrome) ── */
+/* ── Thin Apple Frosted Glass Navbar (52px) ── */
 .VPNavBar {
-  background-color: var(--xl-glass) !important;
-  backdrop-filter: blur(22px) saturate(185%);
-  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  height: var(--vp-nav-height) !important;
+  background-color: var(--xl-nav-glass) !important;
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
   border-bottom: 1px solid var(--xl-border) !important;
 }
 
@@ -203,8 +226,21 @@ pre {
   display: none;
 }
 
+.VPNavBarTitle .title {
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  font-size: 15px;
+}
+
 .VPNavBarTitle .logo {
-  border-radius: 6px;
+  height: 22px;
+  border-radius: 5px;
+}
+
+.VPNavBarMenuLink {
+  font-size: 13px !important;
+  font-weight: 450 !important;
+  letter-spacing: -0.005em;
 }
 
 /* ── Full-bleed Custom Page Layout for Home & Download ── */
@@ -214,36 +250,160 @@ pre {
 
 .xl-page .VPFooter {
   border-top: 1px solid var(--xl-border);
-  background: var(--xl-surface);
+  background: var(--xl-band-alt);
 }
 
-/* ── Shared Design Primitives ── */
+/* ── Shared Layout Shell & Alternating Full-Width Bands ── */
 .xl-shell {
-  max-width: 1180px;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding-inline: 24px;
+}
+
+.xl-shell-wide {
+  max-width: 1200px;
   margin: 0 auto;
   padding-inline: 24px;
 }
 
 @media (max-width: 640px) {
-  .xl-shell {
-    padding-inline: 16px;
+  .xl-shell,
+  .xl-shell-wide {
+    padding-inline: 18px;
   }
 }
 
-.xl-glass-card {
-  background: var(--xl-glass);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
-  border: 1px solid var(--xl-border);
-  border-radius: 16px;
-  box-shadow: var(--xl-shadow-md), var(--xl-glass-edge);
+.xl-band {
+  width: 100%;
+  padding: 108px 0;
+  background: var(--xl-canvas);
 }
 
-.xl-surface-card {
-  background: var(--xl-surface);
-  border: 1px solid var(--xl-border);
-  border-radius: 16px;
-  box-shadow: var(--xl-shadow-sm);
+.xl-band-alt {
+  background: var(--xl-band-alt);
+}
+
+.xl-band-cinema {
+  color-scheme: only dark;
+  background: #000000;
+  color: #f5f5f7;
+  accent-color: #2997ff;
+}
+
+@media (max-width: 768px) {
+  .xl-band {
+    padding: 76px 0;
+  }
+}
+
+/* ── Editorial Section Headers ── */
+.xl-section-header {
+  max-width: 760px;
+  margin: 0 auto 56px;
+  text-align: center;
+}
+
+@media (max-width: 768px) {
+  .xl-section-header {
+    margin-bottom: 40px;
+  }
+}
+
+.xl-eyebrow {
+  display: inline-block;
+  margin: 0 0 12px;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--xl-link);
+}
+
+.xl-section-title {
+  margin: 0 0 16px;
+  font-size: clamp(32px, 4.2vw, 52px);
+  font-weight: 700;
+  line-height: 1.08;
+  letter-spacing: -0.028em;
+  color: var(--xl-text-bright);
+  border: none !important;
+  padding: 0 !important;
+}
+
+.xl-section-lead {
+  margin: 0 auto;
+  max-width: 620px;
+  font-size: clamp(17px, 1.8vw, 19px);
+  line-height: 1.5;
+  letter-spacing: -0.01em;
+  color: var(--xl-text-secondary);
+}
+
+/* ── Apple Full-Capsule Pill Buttons & Clean Links ── */
+.xl-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 24px;
+  border-radius: 980px;
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  text-decoration: none !important;
+  cursor: pointer;
+  border: 1px solid transparent;
+  white-space: nowrap;
+  transition:
+    background-color 160ms var(--xl-ease-apple),
+    border-color 160ms var(--xl-ease-apple),
+    color 160ms var(--xl-ease-apple),
+    box-shadow 160ms var(--xl-ease-apple);
+}
+
+.xl-btn-primary {
+  background: #0071e3;
+  color: #ffffff !important;
+}
+
+.xl-btn-primary:hover {
+  background: #0077ed;
+}
+
+.xl-btn-outline {
+  background: transparent;
+  color: var(--xl-link) !important;
+  border-color: var(--xl-link);
+}
+
+.xl-btn-outline:hover {
+  background: var(--xl-accent-soft);
+}
+
+.xl-btn-link {
+  background: transparent;
+  color: var(--xl-link) !important;
+  padding-inline: 18px;
+}
+
+.xl-btn-link:hover {
+  color: var(--xl-link-hover) !important;
+  background: var(--xl-accent-soft);
+}
+
+.xl-chevron {
+  display: inline-block;
+  font-size: 1.15em;
+  line-height: 1;
+  font-weight: 400;
+  margin-top: -1px;
+}
+
+.xl-btn:focus-visible,
+button:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--xl-active-ring);
+  outline-offset: 2px;
 }
 
 /* ── 5-Color Semantic Log Level Capsules ── */
@@ -294,128 +454,73 @@ pre {
   border-color: var(--xl-crash-border);
 }
 
-/* ── Buttons with Direct Press Feedback ── */
-.xl-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 44px;
-  padding: 0 20px;
-  border-radius: 12px;
-  font-size: 14.5px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  text-decoration: none !important;
-  cursor: pointer;
-  border: 1px solid transparent;
-  transition:
-    background-color 140ms var(--xl-spring-ease),
-    border-color 140ms var(--xl-spring-ease),
-    color 140ms var(--xl-spring-ease),
-    box-shadow 140ms var(--xl-spring-ease);
-}
-
+/* ── Tactile Press Feedback & Scroll-Reveal Motion (Opt-In) ── */
 @media (prefers-reduced-motion: no-preference) {
-  .xl-btn {
+  .xl-btn,
+  .xl-pressable {
     transition:
-      background-color 140ms var(--xl-spring-ease),
-      border-color 140ms var(--xl-spring-ease),
-      color 140ms var(--xl-spring-ease),
-      box-shadow 140ms var(--xl-spring-ease),
-      transform 110ms var(--xl-spring-snappy);
+      background-color 160ms var(--xl-ease-apple),
+      border-color 160ms var(--xl-ease-apple),
+      color 160ms var(--xl-ease-apple),
+      box-shadow 160ms var(--xl-ease-apple),
+      transform 100ms ease-out;
   }
-  .xl-btn:active {
-    transform: scale(0.975);
+
+  .xl-btn:active,
+  .xl-pressable:active {
+    transform: scale(0.97);
   }
-}
 
-.xl-btn:focus-visible {
-  outline: 2px solid var(--xl-active-ring);
-  outline-offset: 2px;
-}
+  .xl-chevron {
+    transition: transform 180ms var(--xl-ease-apple);
+  }
 
-.xl-btn-primary {
-  background: var(--xl-accent);
-  color: #ffffff !important;
-  box-shadow: 0 6px 18px -6px rgba(0, 122, 255, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.22);
-}
+  .xl-btn-link:hover .xl-chevron {
+    transform: translateX(3px);
+  }
 
-.xl-btn-primary:hover {
-  background: var(--xl-accent-hover);
-  box-shadow: 0 10px 24px -6px rgba(0, 122, 255, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.28);
-}
+  [data-reveal].xl-reveal-pending {
+    opacity: 0;
+    transform: translateY(20px);
+  }
 
-.xl-btn-secondary {
-  background: var(--xl-glass);
-  color: var(--xl-text-bright) !important;
-  border-color: var(--xl-border-strong);
-  box-shadow: var(--xl-shadow-sm), var(--xl-glass-edge);
-  backdrop-filter: blur(14px) saturate(160%);
-  -webkit-backdrop-filter: blur(14px) saturate(160%);
-}
+  [data-reveal].xl-reveal-ready {
+    transition:
+      opacity 640ms var(--xl-ease-apple),
+      transform 640ms var(--xl-ease-apple);
+  }
 
-.xl-btn-secondary:hover {
-  background: var(--xl-elevated);
-  border-color: var(--xl-accent);
-}
-
-/* ── Section Header Rhythm ── */
-.xl-section {
-  padding-block: 76px;
-}
-
-@media (max-width: 768px) {
-  .xl-section {
-    padding-block: 52px;
+  [data-reveal].xl-reveal-visible {
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 
-.xl-eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 11px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--xl-accent);
-  background: var(--xl-accent-soft);
-  border: 1px solid var(--xl-selected-border);
-  margin-bottom: 14px;
-}
-
-.xl-section-title {
-  margin: 0 0 12px;
-  font-size: clamp(1.65rem, 3vw, 2.35rem);
-  font-weight: 700;
-  line-height: 1.18;
-  letter-spacing: -0.025em;
-  color: var(--xl-text-bright);
-  border: none !important;
-  padding: 0 !important;
-}
-
-.xl-section-lead {
-  margin: 0;
-  max-width: 680px;
-  font-size: 16px;
-  line-height: 1.65;
-  color: var(--xl-text-secondary);
+@media (prefers-reduced-motion: reduce) {
+  [data-reveal] {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
 }
 
 /* ── Accessibility: Reduced Transparency & High Contrast ── */
 @media (prefers-reduced-transparency: reduce) {
-  :root,
-  html.dark {
-    --xl-glass: var(--xl-elevated);
-    --xl-glass-heavy: var(--xl-elevated);
-    --xl-glass-subtle: var(--xl-surface);
+  :root {
+    --xl-nav-glass: #ffffff;
+    --xl-glass: #ffffff;
+    --xl-glass-heavy: #ffffff;
+    --xl-glass-subtle: #f5f5f7;
   }
-  .VPNavBar,
-  .xl-glass-card,
-  .xl-btn-secondary {
+
+  html.dark {
+    --xl-nav-glass: #000000;
+    --xl-glass: #161617;
+    --xl-glass-heavy: #1d1d1f;
+    --xl-glass-subtle: #111113;
+  }
+
+  .VPNavBar {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
@@ -423,11 +528,12 @@ pre {
 
 @media (prefers-contrast: more) {
   :root {
-    --xl-border: rgba(15, 23, 42, 0.24);
-    --xl-border-strong: rgba(15, 23, 42, 0.42);
+    --xl-border: rgba(0, 0, 0, 0.24);
+    --xl-border-strong: rgba(0, 0, 0, 0.42);
   }
+
   html.dark {
-    --xl-border: rgba(255, 255, 255, 0.22);
-    --xl-border-strong: rgba(255, 255, 255, 0.40);
+    --xl-border: rgba(255, 255, 255, 0.24);
+    --xl-border-strong: rgba(255, 255, 255, 0.42);
   }
 }

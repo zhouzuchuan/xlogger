@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useScrollReveal } from '../composables/useScrollReveal'
 
 interface GitHubAsset {
   name: string
@@ -57,6 +58,9 @@ const FALLBACK_RELEASE: GitHubRelease = {
   ],
 }
 
+const dlRef = ref<HTMLElement | null>(null)
+useScrollReveal(dlRef)
+
 const loading = ref(true)
 const degraded = ref(false)
 const release = ref<GitHubRelease>(FALLBACK_RELEASE)
@@ -65,7 +69,7 @@ const copiedKey = ref<string | null>(null)
 let copiedTimer: ReturnType<typeof setTimeout> | undefined
 
 function formatBytes(bytes: number): string {
-  if (!bytes || bytes <= 0) return '以 GitHub Release 附件为准'
+  if (!bytes || bytes <= 0) return '以 Release 附件为准'
   const mb = bytes / (1024 * 1024)
   return mb >= 100 ? `${mb.toFixed(0)} MB` : `${mb.toFixed(1)} MB`
 }
@@ -119,7 +123,7 @@ const downloads = computed<DownloadItem[]>(() => {
       items.push({
         id: asset.name,
         platform: 'macos-arm64',
-        title: 'macOS 安装包',
+        title: 'macOS',
         arch: lower.includes('x64') ? 'Intel (x64) · .dmg' : 'Apple Silicon (arm64) · .dmg',
         fileName: asset.name,
         sizeLabel: formatBytes(asset.size),
@@ -131,7 +135,7 @@ const downloads = computed<DownloadItem[]>(() => {
       items.push({
         id: asset.name,
         platform: 'win-x64',
-        title: 'Windows 安装包',
+        title: 'Windows',
         arch: 'Windows x64 (NSIS) · .exe',
         fileName: asset.name,
         sizeLabel: formatBytes(asset.size),
@@ -187,7 +191,7 @@ async function loadReleases() {
       }
     }
   } catch {
-    // 忽略 sessionStorage 受限环境
+    // 忽略受限存储环境
   }
 
   try {
@@ -220,136 +224,153 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="dl">
-    <section class="dl-hero xl-glass-card">
-      <div class="dl-hero-meta">
-        <span class="xl-pill" :class="release.prerelease ? 'xl-pill-warn' : 'xl-pill-info'">
-          {{ release.prerelease ? 'PREVIEW 预览版' : 'STABLE 正式版' }}
-        </span>
-        <span class="dl-tag xl-mono">{{ release.tag_name }}</span>
-        <span v-if="publishedDate" class="dl-date">发布于 {{ publishedDate }}</span>
-        <span v-if="loading" class="dl-status">正在同步 GitHub Releases…</span>
-      </div>
+  <div ref="dlRef" class="dl">
+    <!-- 1. Apple 风格居中头部 -->
+    <section class="xl-band dl-hero-band">
+      <div class="xl-shell dl-hero">
+        <p class="dl-eyebrow">
+          <span>XLogger Desktop</span>
+          <span class="dl-sep" aria-hidden="true">·</span>
+          <span class="xl-mono">{{ release.tag_name }}</span>
+          <template v-if="publishedDate">
+            <span class="dl-sep" aria-hidden="true">·</span>
+            <span>{{ publishedDate }}</span>
+          </template>
+        </p>
 
-      <h1 class="dl-title">免费下载 XLogger Desktop</h1>
-      <p class="dl-lead">
-        100% 本地离线日志分析客户端。拖入 <code>.xlog</code> / <code>.xlogz</code> / <code>.dmp</code> 秒建 SQLite 索引，支持单 <code>traceId</code> 调用链、离边悬浮预览导轨与实时监听。
-      </p>
+        <h1 class="dl-title">下载 XLogger Desktop。</h1>
 
-      <div v-if="recommended" class="dl-primary-actions">
-        <a class="xl-btn xl-btn-primary" :href="recommended.downloadUrl" rel="noopener">
-          下载 {{ recommended.title }}（{{ recommended.fileName }}）
-        </a>
-        <a class="xl-btn xl-btn-secondary" :href="release.html_url" target="_blank" rel="noopener">
-          查看全部 GitHub Releases ↗
-        </a>
-      </div>
+        <p class="dl-lead">
+          100% 本地离线日志分析客户端。拖入 <code>.xlog</code>、<code>.xlogz</code> 或 <code>.dmp</code> 秒建 SQLite 索引，免费使用。
+        </p>
 
-      <p v-if="degraded" class="dl-degraded">
-        当前未能实时连接 GitHub API，已自动切换为离线兜底清单；你也可以直接前往
-        <a :href="RELEASES_PAGE" target="_blank" rel="noopener">GitHub Releases 页面</a>
-        获取最新版与完整校验文件。
-      </p>
-    </section>
-
-    <section class="dl-grid" aria-label="各平台安装包列表">
-      <article
-        v-for="item in downloads"
-        :key="item.id"
-        class="dl-card xl-surface-card"
-        :class="{ 'is-recommended': item.platform === detectedPlatform }"
-      >
-        <div class="dl-card-head">
-          <div>
-            <div class="dl-card-title-row">
-              <h2>{{ item.title }}</h2>
-              <span v-if="item.platform === detectedPlatform" class="xl-pill xl-pill-info">推荐当前系统</span>
-            </div>
-            <p class="dl-card-arch xl-mono">{{ item.arch }}</p>
-          </div>
-          <span class="dl-size xl-mono">{{ item.sizeLabel }}</span>
-        </div>
-
-        <div class="dl-file xl-mono">{{ item.fileName }}</div>
-
-        <div class="dl-sha-box">
-          <div class="dl-sha-head">
-            <span>SHA-256 校验</span>
-            <button
-              v-if="item.sha256"
-              type="button"
-              class="dl-copy-btn"
-              @click="copyValue(item.id, item.sha256)"
-            >
-              {{ copiedKey === item.id ? '已复制 SHA-256' : '一键复制 SHA-256' }}
-            </button>
-            <button
-              v-else
-              type="button"
-              class="dl-copy-btn"
-              @click="copyValue(`cmd-${item.id}`, item.verifyCmd)"
-            >
-              {{ copiedKey === `cmd-${item.id}` ? '已复制校验命令' : '复制本地校验命令' }}
-            </button>
-          </div>
-          <code class="dl-sha-val xl-mono">
-            {{ item.sha256 ?? item.verifyCmd }}
-          </code>
-        </div>
-
-        <div class="dl-card-actions">
-          <a
-            class="xl-btn"
-            :class="item.platform === detectedPlatform ? 'xl-btn-primary' : 'xl-btn-secondary'"
-            :href="item.downloadUrl"
-            rel="noopener"
-          >
-            直接下载
+        <div v-if="recommended" class="dl-actions">
+          <a class="xl-btn xl-btn-primary" :href="recommended.downloadUrl" rel="noopener">
+            下载 {{ recommended.title }} 版
           </a>
-          <a class="dl-release-link" :href="release.html_url" target="_blank" rel="noopener">
-            核对 Release 说明 ↗
+          <a class="xl-btn xl-btn-link" :href="release.html_url" target="_blank" rel="noopener">
+            <span>查看 GitHub Releases</span>
+            <span class="xl-chevron" aria-hidden="true">›</span>
           </a>
         </div>
-      </article>
-    </section>
 
-    <section class="dl-trust xl-glass-card" aria-labelledby="first-open-heading">
-      <div class="dl-trust-head">
-        <span class="xl-pill xl-pill-warn">无签名预览版首次打开引导</span>
-        <h2 id="first-open-heading">macOS 与 Windows 首次运行说明</h2>
-        <p>
-          当前预览版尚未接入商业代码签名证书与苹果公证，系统安全策略可能会弹出未知开发者提示。请先确认安装包来自
-          <code>github.com/zhouzuchuan/xlogger/releases</code> 并核对 SHA-256，再按以下方式放行：
+        <p v-if="loading" class="dl-meta-note">正在同步最新 desktop-v* 发布信息…</p>
+        <p v-else-if="degraded" class="dl-meta-note dl-meta-warn">
+          当前使用离线发布清单，可前往
+          <a :href="RELEASES_PAGE" target="_blank" rel="noopener">GitHub Releases</a>
+          核对最新版本与校验文件。
         </p>
       </div>
+    </section>
 
-      <div class="dl-guides">
-        <div class="dl-guide-box">
-          <h3>macOS（Apple Silicon arm64）</h3>
-          <ol>
-            <li>双击打开 <code>.dmg</code>，将 <strong>XLogger</strong> 拖入「应用程序」文件夹。</li>
-            <li>首次双击打开若提示“无法验证开发者”，先点击「取消 / 完成」。</li>
-            <li>打开 <strong>系统设置 → 隐私与安全性</strong>，在底部找到 XLogger 拦截记录并点击 <strong>「仍要打开」</strong>，输入密码确认即可正常使用。</li>
-          </ol>
-          <a href="https://support.apple.com/zh-cn/102445" target="_blank" rel="noopener">
-            Apple 官方首次打开说明 ↗
-          </a>
-        </div>
-
-        <div class="dl-guide-box">
-          <h3>Windows（x64 NSIS 安装包）</h3>
-          <ol>
-            <li>下载 <code>-win-x64-setup.exe</code> 并核对 SHA-256 哈希与 Release 页面一致。</li>
-            <li>若出现 <strong>Microsoft Defender SmartScreen</strong>“已保护你的电脑”弹窗，点击 <strong>「更多信息」</strong>。</li>
-            <li>确认发布文件无误后，点击底部的 <strong>「仍要运行」</strong> 完成向导安装。</li>
-          </ol>
-          <a
-            href="https://support.microsoft.com/en-us/windows/security/windows-security/app-browser-control-in-the-windows-security-app"
-            target="_blank"
-            rel="noopener"
+    <!-- 2. 双平台大圆角下载卡（24px） -->
+    <section class="xl-band xl-band-alt" aria-label="各平台安装包列表">
+      <div class="xl-shell">
+        <div class="dl-grid" data-reveal>
+          <article
+            v-for="item in downloads"
+            :key="item.id"
+            class="dl-card"
+            :class="{ 'is-recommended': item.platform === detectedPlatform }"
           >
-            Microsoft SmartScreen 官方说明 ↗
-          </a>
+            <div class="dl-card-top">
+              <div>
+                <div class="dl-card-heading">
+                  <h2>{{ item.title }}</h2>
+                  <span v-if="item.platform === detectedPlatform" class="dl-rec-tag">当前系统</span>
+                </div>
+                <p class="dl-card-arch xl-mono">{{ item.arch }}</p>
+              </div>
+              <span class="dl-size xl-mono">{{ item.sizeLabel }}</span>
+            </div>
+
+            <div class="dl-file xl-mono">{{ item.fileName }}</div>
+
+            <div class="dl-sha">
+              <div class="dl-sha-head">
+                <span>SHA-256 校验</span>
+                <button
+                  v-if="item.sha256"
+                  type="button"
+                  class="dl-copy xl-pressable"
+                  @click="copyValue(item.id, item.sha256)"
+                >
+                  {{ copiedKey === item.id ? '已复制 ✓' : '复制 SHA-256' }}
+                </button>
+                <button
+                  v-else
+                  type="button"
+                  class="dl-copy xl-pressable"
+                  @click="copyValue(`cmd-${item.id}`, item.verifyCmd)"
+                >
+                  {{ copiedKey === `cmd-${item.id}` ? '已复制 ✓' : '复制校验命令' }}
+                </button>
+              </div>
+              <code class="dl-sha-val xl-mono">{{ item.sha256 ?? item.verifyCmd }}</code>
+            </div>
+
+            <div class="dl-card-foot">
+              <a
+                class="xl-btn"
+                :class="item.platform === detectedPlatform ? 'xl-btn-primary' : 'xl-btn-outline'"
+                :href="item.downloadUrl"
+                rel="noopener"
+              >
+                直接下载
+              </a>
+              <a class="dl-release-link" :href="release.html_url" target="_blank" rel="noopener">
+                Release 说明 ›
+              </a>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. 简洁清晰的首次打开折叠指引（原生 details 手风琴） -->
+    <section class="xl-band" aria-labelledby="first-open-heading">
+      <div class="xl-shell dl-guide-shell" data-reveal>
+        <header class="dl-guide-header">
+          <p class="xl-eyebrow">首次运行说明</p>
+          <h2 id="first-open-heading" class="dl-guide-title">系统安全提示与校验指引</h2>
+          <p class="dl-guide-lead">
+            预览版尚未接入商业代码签名证书。请先确认下载链接来自 <code>github.com/zhouzuchuan/xlogger/releases</code> 并核对 SHA-256，再展开下方对应平台指引：
+          </p>
+        </header>
+
+        <div class="dl-accordion">
+          <details class="dl-details" open>
+            <summary class="dl-summary">macOS 首次打开指引（Apple Silicon arm64）</summary>
+            <div class="dl-details-body">
+              <ol>
+                <li>双击打开 <code>.dmg</code>，将 <strong>XLogger</strong> 拖入「应用程序」文件夹。</li>
+                <li>首次打开若系统提示“无法验证开发者”，先点击「取消 / 完成」。</li>
+                <li>打开 <strong>系统设置 → 隐私与安全性</strong>，在底部找到 XLogger 记录并点击 <strong>「仍要打开」</strong>，确认密码后即可正常使用。</li>
+              </ol>
+              <a class="dl-ext-link" href="https://support.apple.com/zh-cn/102445" target="_blank" rel="noopener">
+                查看 Apple 官方安全打开说明 ›
+              </a>
+            </div>
+          </details>
+
+          <details class="dl-details">
+            <summary class="dl-summary">Windows SmartScreen 首次运行指引（x64 NSIS）</summary>
+            <div class="dl-details-body">
+              <ol>
+                <li>下载 <code>-win-x64-setup.exe</code> 并通过 PowerShell 核对 SHA-256 哈希与 Release 页面一致。</li>
+                <li>若出现 <strong>Microsoft Defender SmartScreen</strong>“已保护你的电脑”弹窗，点击 <strong>「更多信息」</strong>。</li>
+                <li>核对文件名无误后，点击底部的 <strong>「仍要运行」</strong> 完成向导安装。</li>
+              </ol>
+              <a
+                class="dl-ext-link"
+                href="https://support.microsoft.com/en-us/windows/security/windows-security/app-browser-control-in-the-windows-security-app"
+                target="_blank"
+                rel="noopener"
+              >
+                查看 Microsoft SmartScreen 官方说明 ›
+              </a>
+            </div>
+          </details>
         </div>
       </div>
     </section>
@@ -358,91 +379,88 @@ onMounted(() => {
 
 <style scoped>
 .dl {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-  padding-block: 44px 72px;
+  overflow-x: clip;
 }
 
-.dl-hero {
-  padding: 32px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+/* ── 1. Centered Apple Hero ── */
+.dl-hero-band {
+  padding: 96px 0 84px;
 }
 
-@media (max-width: 640px) {
-  .dl-hero {
-    padding: 22px;
+@media (max-width: 768px) {
+  .dl-hero-band {
+    padding: 64px 0 56px;
   }
 }
 
-.dl-hero-meta {
-  display: flex;
+.dl-hero {
+  text-align: center;
+  max-width: 760px;
+}
+
+.dl-eyebrow {
+  margin: 0 0 14px;
+  display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-}
-
-.dl-tag {
-  font-size: 13px;
+  justify-content: center;
+  gap: 8px;
+  font-size: 14px;
   font-weight: 600;
-  color: var(--xl-text-bright);
-  padding: 2px 9px;
-  border-radius: 8px;
-  background: var(--xl-well);
+  color: var(--xl-link);
 }
 
-.dl-date,
-.dl-status {
-  font-size: 12.5px;
+.dl-sep {
   color: var(--xl-text-muted);
 }
 
 .dl-title {
   margin: 0;
-  font-size: clamp(1.9rem, 3.6vw, 2.75rem);
-  font-weight: 750;
-  letter-spacing: -0.025em;
-  line-height: 1.15;
+  font-size: clamp(38px, 5.4vw, 64px);
+  font-weight: 700;
+  line-height: 1.06;
+  letter-spacing: -0.034em;
   color: var(--xl-text-bright);
 }
 
 .dl-lead {
-  margin: 0;
-  max-width: 720px;
-  font-size: 15.5px;
-  line-height: 1.65;
+  margin: 20px auto 0;
+  max-width: 600px;
+  font-size: clamp(17px, 1.8vw, 20px);
+  line-height: 1.5;
   color: var(--xl-text-secondary);
 }
 
-.dl-primary-actions {
+.dl-actions {
+  margin-top: 30px;
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
   gap: 12px;
-  margin-top: 4px;
 }
 
-.dl-degraded {
-  margin: 0;
-  padding: 10px 14px;
-  border-radius: 10px;
+.dl-meta-note {
+  margin: 20px 0 0;
   font-size: 13px;
-  color: var(--xl-warn);
-  background: var(--xl-warn-bg);
-  border: 1px solid var(--xl-warn-border);
+  color: var(--xl-text-muted);
 }
 
-.dl-degraded a {
+.dl-meta-warn {
+  color: var(--xl-warn);
+}
+
+.dl-meta-warn a {
   color: inherit;
   font-weight: 600;
   text-decoration: underline;
 }
 
+/* ── 2. Dual Platform Cards (border-radius: 24px) ── */
 .dl-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  gap: 20px;
 }
 
 @media (max-width: 820px) {
@@ -452,204 +470,258 @@ onMounted(() => {
 }
 
 .dl-card {
-  padding: 22px;
+  padding: 34px 32px;
+  border-radius: 24px;
+  background: var(--xl-elevated);
+  box-shadow: var(--xl-shadow-sm);
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 18px;
+}
+
+@media (max-width: 640px) {
+  .dl-card {
+    padding: 26px 22px;
+  }
 }
 
 .dl-card.is-recommended {
-  border-color: var(--xl-selected-border);
   box-shadow: var(--xl-shadow-md), 0 0 0 1px var(--xl-selected-border);
 }
 
-.dl-card-head {
+.dl-card-top {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
   gap: 12px;
 }
 
-.dl-card-title-row {
+.dl-card-heading {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
 
-.dl-card-title-row h2 {
+.dl-card-heading h2 {
   margin: 0;
-  font-size: 18px;
-  font-weight: 650;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
   color: var(--xl-text-bright);
   border: none !important;
   padding: 0 !important;
 }
 
+.dl-rec-tag {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--xl-link);
+  background: var(--xl-accent-soft);
+  padding: 3px 10px;
+  border-radius: 999px;
+}
+
 .dl-card-arch {
-  margin: 4px 0 0;
-  font-size: 12.5px;
-  color: var(--xl-text-muted);
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--xl-text-secondary);
 }
 
 .dl-size {
   font-size: 12.5px;
-  color: var(--xl-text-secondary);
-  padding: 3px 9px;
-  border-radius: 8px;
-  background: var(--xl-well);
+  color: var(--xl-text-muted);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--xl-band-alt);
   white-space: nowrap;
 }
 
 .dl-file {
   font-size: 13px;
   color: var(--xl-text-bright);
-  padding: 8px 12px;
-  border-radius: 10px;
-  background: var(--xl-code-bg);
-  border: 1px solid var(--xl-border);
+  padding: 11px 14px;
+  border-radius: 12px;
+  background: var(--xl-band-alt);
   word-break: break-all;
 }
 
-.dl-sha-box {
+.dl-sha {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px;
-  border-radius: 12px;
-  background: var(--xl-elevated);
-  border: 1px solid var(--xl-border);
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--xl-band-alt);
 }
 
 .dl-sha-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
   font-size: 12px;
   font-weight: 600;
   color: var(--xl-text-muted);
 }
 
-.dl-copy-btn {
-  padding: 4px 10px;
-  border-radius: 7px;
+.dl-copy {
+  padding: 4px 11px;
+  border-radius: 980px;
   border: 1px solid var(--xl-border-strong);
-  background: var(--xl-surface);
-  color: var(--xl-text);
+  background: var(--xl-elevated);
+  color: var(--xl-text-bright);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
 }
 
-.dl-copy-btn:hover {
+.dl-copy:hover {
   border-color: var(--xl-accent);
-  color: var(--xl-accent);
-}
-
-.dl-copy-btn:focus-visible {
-  outline: 2px solid var(--xl-active-ring);
-  outline-offset: 2px;
+  color: var(--xl-link);
 }
 
 .dl-sha-val {
   font-size: 11.8px;
-  line-height: 1.5;
+  line-height: 1.55;
   color: var(--xl-text-secondary);
   word-break: break-all;
   background: transparent;
   padding: 0;
 }
 
-.dl-card-actions {
+.dl-card-foot {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 14px;
+  gap: 16px;
   margin-top: auto;
+  padding-top: 6px;
 }
 
 .dl-release-link {
-  font-size: 13px;
-  color: var(--xl-text-secondary);
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--xl-link);
   text-decoration: none;
 }
 
 .dl-release-link:hover {
-  color: var(--xl-accent);
+  text-decoration: underline;
 }
 
-.dl-trust {
-  padding: 28px;
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
+/* ── 3. Collapsible First-Open Accordion ── */
+.dl-guide-shell {
+  max-width: 820px;
 }
 
-.dl-trust-head h2 {
-  margin: 12px 0 8px;
-  font-size: 20px;
+.dl-guide-header {
+  text-align: center;
+  margin-bottom: 36px;
+}
+
+.dl-guide-title {
+  margin: 0 0 12px;
+  font-size: clamp(26px, 3.2vw, 38px);
   font-weight: 700;
+  letter-spacing: -0.025em;
   color: var(--xl-text-bright);
   border: none !important;
   padding: 0 !important;
 }
 
-.dl-trust-head p {
-  margin: 0;
-  font-size: 14px;
-  line-height: 1.65;
+.dl-guide-lead {
+  margin: 0 auto;
+  max-width: 640px;
+  font-size: 15.5px;
+  line-height: 1.6;
   color: var(--xl-text-secondary);
 }
 
-.dl-guides {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+.dl-accordion {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--xl-border);
 }
 
-@media (max-width: 820px) {
-  .dl-guides {
-    grid-template-columns: 1fr;
+.dl-details {
+  border-bottom: 1px solid var(--xl-border);
+}
+
+.dl-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 22px 4px;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--xl-text-bright);
+  cursor: pointer;
+  user-select: none;
+}
+
+.dl-summary::-webkit-details-marker {
+  display: none;
+}
+
+.dl-summary::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-right: 2px solid var(--xl-link);
+  border-bottom: 2px solid var(--xl-link);
+  transform: rotate(-45deg);
+  margin-inline: 2px;
+}
+
+.dl-details[open] > .dl-summary::before {
+  transform: rotate(45deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dl-summary::before {
+    transition: transform 220ms var(--xl-ease-apple);
+  }
+
+  .dl-details::details-content {
+    interpolate-size: allow-keywords;
+    overflow: clip;
+    contain: layout;
+    transition: block-size 260ms var(--xl-ease-apple), content-visibility 260ms ease, display 260ms ease;
+    transition-behavior: allow-discrete;
+  }
+
+  .dl-details:not([open])::details-content {
+    block-size: 0;
   }
 }
 
-.dl-guide-box {
-  padding: 18px 20px;
-  border-radius: 14px;
-  background: var(--xl-elevated);
-  border: 1px solid var(--xl-border);
+.dl-details-body {
+  padding: 0 4px 24px 26px;
 }
 
-.dl-guide-box h3 {
-  margin: 0 0 10px;
-  font-size: 15.5px;
-  font-weight: 650;
-  color: var(--xl-text-bright);
-  border: none !important;
-  padding: 0 !important;
-}
-
-.dl-guide-box ol {
-  margin: 0 0 12px;
+.dl-details-body ol {
+  margin: 0 0 14px;
   padding-left: 18px;
-  font-size: 13.5px;
-  line-height: 1.65;
+  font-size: 14.5px;
+  line-height: 1.7;
   color: var(--xl-text-secondary);
 }
 
-.dl-guide-box li + li {
-  margin-top: 6px;
+.dl-details-body li + li {
+  margin-top: 8px;
 }
 
-.dl-guide-box a {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--xl-accent);
+.dl-ext-link {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--xl-link);
   text-decoration: none;
 }
 
-.dl-guide-box a:hover {
+.dl-ext-link:hover {
   text-decoration: underline;
 }
 </style>

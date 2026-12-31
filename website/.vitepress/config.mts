@@ -44,7 +44,7 @@ export default defineConfig({
   head: [
     ['meta', { name: 'color-scheme', content: 'light dark' }],
     ['meta', { name: 'theme-color', content: '#ffffff', media: '(prefers-color-scheme: light)' }],
-    ['meta', { name: 'theme-color', content: '#0b0d11', media: '(prefers-color-scheme: dark)' }],
+    ['meta', { name: 'theme-color', content: '#000000', media: '(prefers-color-scheme: dark)' }],
     ['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}icon-light.svg`, media: '(prefers-color-scheme: light)', id: 'xl-icon-light' }],
     ['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}icon-dark.svg`, media: '(prefers-color-scheme: dark)', id: 'xl-icon-dark' }],
   ],

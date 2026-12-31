@@ -23,7 +23,6 @@ interface DemoRow {
 interface Scenario {
   id: string
   label: string
-  badge: string
   summary: string
   rows: DemoRow[]
 }
@@ -31,8 +30,7 @@ interface Scenario {
 const SCENARIOS: Scenario[] = [
   {
     id: 'trace-chain',
-    label: 'traceId 跨模块错误链',
-    badge: '单 tid 串链',
+    label: 'traceId 跨模块链路',
     summary: 'Schema v2 以单一高熵 tid 串联全链路；Desktop 按时间平铺展示并实时算出步间耗时差与总耗时，零侵入、不丢上下文。',
     rows: [
       {
@@ -112,8 +110,7 @@ const SCENARIOS: Scenario[] = [
   {
     id: 'adjacent-merge',
     label: '相邻重复自动合并',
-    badge: 'cnt / gap / at',
-    summary: '无 tid 且同缓冲批次 6 字段（l/m/e/sc/msg/d）完全一致时自动合并为单行，防止轮询刷屏爆盘；带 tid 的记录绝不合并。',
+    summary: '无 tid 且同缓冲批次 6 字段（l/m/e/sc/msg/d）完全一致时自动合并为单行（cnt / gap / at），防止轮询刷屏；带 tid 的记录绝不合并。',
     rows: [
       {
         id: 'am-1',
@@ -160,9 +157,8 @@ const SCENARIOS: Scenario[] = [
   },
   {
     id: 'sanitize',
-    label: '敏感字段脱敏与崩溃关联',
-    badge: 'sanitize / .dmp',
-    summary: '通过 sanitize 钩子在落盘前就地脱敏 token、手机号等隐私数据（严格保持 9 字段，不再写入旧 v1 的 san 标志）；同时兼容 .dmp 崩溃摘要关联同 tid。',
+    label: '就地脱敏与崩溃关联',
+    summary: 'sanitize 钩子在落盘前就地掩码敏感字段（严格保持 9 字段，不再写入旧 v1 的 san 标志）；Desktop 自动关联同 tid 现场与 .dmp 堆栈。',
     rows: [
       {
         id: 'sn-1',
@@ -174,7 +170,7 @@ const SCENARIOS: Scenario[] = [
         event: 'auth.refresh',
         msg: '刷新访问令牌（敏感字段已脱敏）',
         traceId: '3e89c0ab15f47210',
-        sanitizedNote: 'sanitize 钩子已就地掩码 authorization / phone',
+        sanitizedNote: 'sanitize 就地掩码 authorization / phone',
         data: { authorization: '[REDACTED]', phone: '138****9012', region: 'cn-east' },
         raw: {
           v: 2, t: 1735540202044, l: 'I', m: 'AUTH', e: 'auth.refresh',
@@ -193,7 +189,7 @@ const SCENARIOS: Scenario[] = [
         event: 'renderer.gone',
         msg: '渲染进程异常退出，已关联本地 minidump 转储',
         traceId: '3e89c0ab15f47210',
-        sanitizedNote: 'Desktop 自动关联同 tid 现场与 .dmp 堆栈',
+        sanitizedNote: '已关联同 tid 现场与 .dmp 转储',
         data: { reason: 'oom', exitCode: 137, dumpFile: 'crash-3e89c0ab.dmp' },
         raw: {
           v: 2, t: 1735540202418, l: 'E', m: 'CRASH', e: 'renderer.gone',
@@ -209,9 +205,12 @@ const activeScenarioId = ref<string>(SCENARIOS[0].id)
 const selectedRowId = ref<string>(SCENARIOS[0].rows[2].id)
 const hoveredTraceId = ref<string | null>(null)
 
-const activeScenario = computed(
-  () => SCENARIOS.find((item) => item.id === activeScenarioId.value) ?? SCENARIOS[0],
-)
+const activeIndex = computed(() => {
+  const idx = SCENARIOS.findIndex((item) => item.id === activeScenarioId.value)
+  return idx >= 0 ? idx : 0
+})
+
+const activeScenario = computed(() => SCENARIOS[activeIndex.value])
 
 const selectedRow = computed(
   () => activeScenario.value.rows.find((row) => row.id === selectedRowId.value) ?? activeScenario.value.rows[0],
@@ -242,30 +241,41 @@ function rawLineText(row: DemoRow): string {
 
 <template>
   <div class="v2c">
-    <div class="v2c-bar" role="tablist" aria-label="Schema v2 对比场景">
-      <button
-        v-for="(item, idx) in SCENARIOS"
-        :key="item.id"
-        type="button"
-        role="tab"
-        class="v2c-tab"
-        :aria-selected="activeScenarioId === item.id"
-        @click="selectScenario(item.id)"
-        @keydown="onTabKeydown($event, idx)"
+    <!-- Apple Segmented Control -->
+    <div class="v2c-seg-wrap">
+      <div
+        class="v2c-seg"
+        role="tablist"
+        aria-label="Schema v2 对比场景"
+        :style="{ '--seg-idx': activeIndex, '--seg-count': SCENARIOS.length }"
       >
-        <span>{{ item.label }}</span>
-        <span class="v2c-tab-chip xl-mono">{{ item.badge }}</span>
-      </button>
+        <span class="v2c-seg-thumb" aria-hidden="true" />
+        <button
+          v-for="(item, idx) in SCENARIOS"
+          :key="item.id"
+          type="button"
+          role="tab"
+          class="v2c-seg-btn xl-pressable"
+          :aria-selected="activeScenarioId === item.id"
+          @click="selectScenario(item.id)"
+          @keydown="onTabKeydown($event, idx)"
+        >
+          {{ item.label }}
+        </button>
+      </div>
     </div>
 
     <p class="v2c-summary">{{ activeScenario.summary }}</p>
 
     <div class="v2c-grid">
-      <section class="v2c-pane" aria-label="Schema v2 原始短键 NDJSON">
-        <header class="v2c-pane-head">
-          <span class="v2c-dot-group" aria-hidden="true"><i /><i /><i /></span>
+      <!-- 左侧：深色精密终端代码块 -->
+      <section class="v2c-pane v2c-pane-code" aria-label="Schema v2 原始短键 NDJSON">
+        <header class="v2c-pane-head v2c-code-head">
+          <span class="v2c-lights" aria-hidden="true">
+            <i class="is-r" /><i class="is-y" /><i class="is-g" />
+          </span>
           <span class="v2c-pane-title xl-mono">app-2026-12-30.xlog</span>
-          <span class="v2c-pane-tag xl-mono">Schema v2 · NDJSON</span>
+          <span class="v2c-pane-meta xl-mono">NDJSON · v2</span>
         </header>
         <div class="v2c-raw-list">
           <button
@@ -287,11 +297,12 @@ function rawLineText(row: DemoRow): string {
         </div>
       </section>
 
-      <section class="v2c-pane" aria-label="XLogger Desktop 解析时间轴视图">
+      <!-- 右侧：模拟 XLogger Desktop 时间轴与 traceId 左侧连线 -->
+      <section class="v2c-pane v2c-pane-desktop" aria-label="XLogger Desktop 解析时间轴视图">
         <header class="v2c-pane-head">
-          <span class="v2c-pane-title">XLogger Desktop · 竖向时间轴</span>
+          <span class="v2c-pane-title">XLogger Desktop · 时间轴</span>
           <span v-if="activeTraceId" class="v2c-trace-chip xl-mono">
-            tid: {{ activeTraceId.slice(0, 10) }}…
+            tid {{ activeTraceId.slice(0, 10) }}…
           </span>
         </header>
         <div class="v2c-timeline">
@@ -326,6 +337,7 @@ function rawLineText(row: DemoRow): string {
       </section>
     </div>
 
+    <!-- 停靠详情检查器 -->
     <div v-if="selectedRow" class="v2c-inspector">
       <div class="v2c-inspector-head">
         <span class="xl-pill" :class="`xl-pill-${selectedRow.level}`">{{ selectedRow.levelLabel }}</span>
@@ -335,7 +347,7 @@ function rawLineText(row: DemoRow): string {
       </div>
       <div class="v2c-inspector-grid">
         <div class="v2c-kv-box">
-          <div class="v2c-kv-title">解析字段（v2）</div>
+          <div class="v2c-kv-title">解析字段（Schema v2）</div>
           <dl class="v2c-kv xl-mono">
             <div><dt>module / scope</dt><dd>{{ selectedRow.module }} / {{ selectedRow.scope ?? '—' }}</dd></div>
             <div><dt>traceId (tid)</dt><dd>{{ selectedRow.traceId ?? '无（允许相邻合并）' }}</dd></div>
@@ -357,83 +369,104 @@ function rawLineText(row: DemoRow): string {
 .v2c {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 20px;
 }
 
-.v2c-bar {
+/* ── Apple Segmented Control ── */
+.v2c-seg-wrap {
   display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  border-bottom: 1px solid var(--xl-border);
-  padding-bottom: 2px;
+  justify-content: center;
 }
 
-.v2c-tab {
+.v2c-seg {
   position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex: none;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 4px;
+  border-radius: 980px;
+  background: var(--xl-band-alt);
+  border: 1px solid var(--xl-border);
+  width: 100%;
+  max-width: 600px;
+}
+
+.v2c-seg-thumb {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc((100% - 8px) / var(--seg-count, 3));
+  border-radius: 980px;
+  background: var(--xl-elevated);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08), 0 0 0 0.5px rgba(0, 0, 0, 0.05);
+  transform: translateX(calc(var(--seg-idx, 0) * 100%));
+  pointer-events: none;
+}
+
+:global(html.dark) .v2c-seg-thumb {
+  background: #2c2c2e;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .v2c-seg-thumb {
+    transition: transform 280ms var(--xl-ease-apple);
+  }
+}
+
+.v2c-seg-btn {
+  position: relative;
+  z-index: 1;
   padding: 10px 14px;
   border: none;
+  border-radius: 980px;
   background: transparent;
   color: var(--xl-text-secondary);
   font-size: 13.5px;
-  font-weight: 600;
+  font-weight: 550;
+  letter-spacing: -0.01em;
   cursor: pointer;
-  border-radius: 10px 10px 0 0;
-  transition: color 140ms var(--xl-spring-ease), background-color 140ms var(--xl-spring-ease);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.v2c-tab:hover {
+.v2c-seg-btn[aria-selected='true'] {
   color: var(--xl-text-bright);
-  background: var(--xl-hover);
+  font-weight: 600;
 }
 
-.v2c-tab[aria-selected='true'] {
-  color: var(--xl-accent);
-}
-
-.v2c-tab[aria-selected='true']::after {
-  content: '';
-  position: absolute;
-  inset: auto 10px -2px;
-  border-bottom: 2.5px solid var(--xl-accent);
-}
-
-.v2c-tab:focus-visible {
-  outline: 2px solid var(--xl-active-ring);
-  outline-offset: -2px;
-}
-
-.v2c-tab-chip {
-  font-size: 11px;
-  font-weight: 500;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: var(--xl-well);
-  color: var(--xl-text-muted);
-}
-
-.v2c-tab[aria-selected='true'] .v2c-tab-chip {
-  background: var(--xl-accent-soft);
-  color: var(--xl-accent);
+@media (max-width: 560px) {
+  .v2c-seg {
+    grid-template-columns: 1fr;
+    border-radius: 18px;
+  }
+  .v2c-seg-thumb {
+    display: none;
+  }
+  .v2c-seg-btn[aria-selected='true'] {
+    background: var(--xl-elevated);
+    box-shadow: var(--xl-shadow-sm);
+  }
 }
 
 .v2c-summary {
-  margin: 0;
-  font-size: 14px;
+  margin: 0 auto;
+  max-width: 720px;
+  text-align: center;
+  font-size: 14.5px;
   line-height: 1.6;
   color: var(--xl-text-secondary);
 }
 
+/* ── Split Panes ── */
 .v2c-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-  gap: 16px;
+  grid-template-columns: minmax(0, 1.04fr) minmax(0, 1fr);
+  gap: 18px;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 920px) {
   .v2c-grid {
     grid-template-columns: 1fr;
   }
@@ -442,36 +475,53 @@ function rawLineText(row: DemoRow): string {
 .v2c-pane {
   display: flex;
   flex-direction: column;
-  border-radius: 16px;
-  border: 1px solid var(--xl-border);
-  background: var(--xl-glass);
-  backdrop-filter: blur(18px) saturate(175%);
-  -webkit-backdrop-filter: blur(18px) saturate(175%);
-  box-shadow: var(--xl-shadow-md), var(--xl-glass-edge);
+  border-radius: 20px;
   overflow: hidden;
+}
+
+.v2c-pane-code {
+  color-scheme: only dark;
+  background: #161618;
+  color: #e5e5ea;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: var(--xl-shadow-md);
+}
+
+.v2c-pane-desktop {
+  background: var(--xl-elevated);
+  border: 1px solid var(--xl-border);
+  box-shadow: var(--xl-shadow-md);
 }
 
 .v2c-pane-head {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 11px 14px;
+  padding: 13px 16px;
   border-bottom: 1px solid var(--xl-border);
-  background: var(--xl-surface);
+  background: var(--xl-band-alt);
 }
 
-.v2c-dot-group {
+.v2c-code-head {
+  background: #1c1c1e;
+  border-bottom-color: rgba(255, 255, 255, 0.08);
+}
+
+.v2c-lights {
   display: inline-flex;
-  gap: 5px;
+  gap: 6px;
 }
 
-.v2c-dot-group i {
-  width: 9px;
-  height: 9px;
+.v2c-lights i {
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
-  background: var(--xl-border-strong);
   display: block;
 }
+
+.v2c-lights .is-r { background: #ff5f57; }
+.v2c-lights .is-y { background: #febc2e; }
+.v2c-lights .is-g { background: #28c840; }
 
 .v2c-pane-title {
   font-size: 12.5px;
@@ -479,28 +529,32 @@ function rawLineText(row: DemoRow): string {
   color: var(--xl-text-bright);
 }
 
-.v2c-pane-tag,
-.v2c-trace-chip {
+.v2c-code-head .v2c-pane-title {
+  color: #f5f5f7;
+}
+
+.v2c-pane-meta {
   margin-left: auto;
   font-size: 11px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--xl-well);
-  color: var(--xl-text-secondary);
+  color: #8e8e93;
 }
 
 .v2c-trace-chip {
-  color: var(--xl-accent);
+  margin-left: auto;
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 2px 9px;
+  border-radius: 999px;
+  color: var(--xl-link);
   background: var(--xl-accent-soft);
-  border: 1px solid var(--xl-selected-border);
 }
 
+/* ── Left: Dark Precision Raw Lines ── */
 .v2c-raw-list {
   display: flex;
   flex-direction: column;
-  padding: 8px;
+  padding: 10px;
   gap: 6px;
-  background: var(--xl-code-bg);
   flex: 1;
 }
 
@@ -509,32 +563,33 @@ function rawLineText(row: DemoRow): string {
   grid-template-columns: 20px minmax(0, 1fr);
   gap: 10px;
   text-align: left;
-  padding: 9px 10px;
-  border-radius: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
   border: 1px solid transparent;
   background: transparent;
-  color: var(--xl-text);
+  color: #d1d1d6;
   font-size: 11.8px;
-  line-height: 1.55;
+  line-height: 1.58;
   cursor: pointer;
   transition: background-color 140ms ease, border-color 140ms ease;
 }
 
 .v2c-raw-row:hover {
-  background: var(--xl-hover);
+  background: rgba(255, 255, 255, 0.05);
 }
 
 .v2c-raw-row.is-linked {
-  background: var(--xl-selected-bg);
+  background: rgba(41, 151, 255, 0.09);
 }
 
 .v2c-raw-row.is-selected {
-  background: var(--xl-active);
-  border-color: var(--xl-selected-border);
+  background: rgba(41, 151, 255, 0.16);
+  border-color: rgba(41, 151, 255, 0.42);
+  color: #ffffff;
 }
 
 .v2c-ln {
-  color: var(--xl-text-muted);
+  color: #636366;
   text-align: right;
   user-select: none;
 }
@@ -543,21 +598,22 @@ function rawLineText(row: DemoRow): string {
   word-break: break-all;
 }
 
+/* ── Right: Desktop Timeline with traceId Rail ── */
 .v2c-timeline {
   display: flex;
   flex-direction: column;
-  padding: 10px;
+  padding: 10px 12px;
   gap: 4px;
   flex: 1;
 }
 
 .v2c-entry {
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr);
+  grid-template-columns: 22px minmax(0, 1fr);
   gap: 10px;
   text-align: left;
-  padding: 10px 12px;
-  border-radius: 11px;
+  padding: 11px 12px;
+  border-radius: 13px;
   border: 1px solid transparent;
   background: transparent;
   cursor: pointer;
@@ -588,10 +644,19 @@ function rawLineText(row: DemoRow): string {
 .v2c-rail::before {
   content: '';
   position: absolute;
-  top: -10px;
-  bottom: -10px;
+  top: -11px;
+  bottom: -11px;
   width: 1.5px;
   background: var(--xl-axis-line);
+  transition: background-color 160ms ease, width 160ms ease;
+}
+
+.v2c-entry:first-child .v2c-rail::before {
+  top: 8px;
+}
+
+.v2c-entry:last-child .v2c-rail::before {
+  bottom: calc(100% - 14px);
 }
 
 .v2c-node {
@@ -631,7 +696,8 @@ function rawLineText(row: DemoRow): string {
 
 .v2c-delta {
   font-size: 11px;
-  color: var(--xl-accent);
+  font-weight: 500;
+  color: var(--xl-link);
   padding: 1px 6px;
   border-radius: 6px;
   background: var(--xl-accent-soft);
@@ -654,15 +720,16 @@ function rawLineText(row: DemoRow): string {
 
 .v2c-entry-msg {
   font-size: 13.5px;
+  font-weight: 500;
   color: var(--xl-text-bright);
   line-height: 1.45;
 }
 
+/* ── Inspector ── */
 .v2c-inspector {
-  border-radius: 14px;
-  border: 1px solid var(--xl-border);
-  background: var(--xl-surface);
-  padding: 14px 16px;
+  border-radius: 20px;
+  background: var(--xl-band-alt);
+  padding: 18px 20px;
 }
 
 .v2c-inspector-head {
@@ -670,20 +737,22 @@ function rawLineText(row: DemoRow): string {
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  margin-bottom: 12px;
+  margin-bottom: 14px;
 }
 
 .v2c-inspector-title {
-  font-size: 14px;
+  font-size: 14.5px;
+  font-weight: 600;
   color: var(--xl-text-bright);
 }
 
 .v2c-event-chip {
   font-size: 11.5px;
-  padding: 2px 8px;
-  border-radius: 6px;
-  background: var(--xl-well);
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--xl-elevated);
   color: var(--xl-text-secondary);
+  box-shadow: var(--xl-shadow-sm);
 }
 
 .v2c-san-note {
@@ -695,7 +764,7 @@ function rawLineText(row: DemoRow): string {
 .v2c-inspector-grid {
   display: grid;
   grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
-  gap: 12px;
+  gap: 14px;
 }
 
 @media (max-width: 768px) {
@@ -706,24 +775,24 @@ function rawLineText(row: DemoRow): string {
 
 .v2c-kv-box {
   background: var(--xl-elevated);
-  border: 1px solid var(--xl-border);
-  border-radius: 10px;
-  padding: 10px 12px;
+  border-radius: 14px;
+  padding: 14px 16px;
+  box-shadow: var(--xl-shadow-sm);
 }
 
 .v2c-kv-title {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--xl-text-muted);
-  margin-bottom: 8px;
+  margin-bottom: 10px;
 }
 
 .v2c-kv {
   margin: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  font-size: 12px;
+  gap: 8px;
+  font-size: 12.5px;
 }
 
 .v2c-kv > div {
@@ -745,8 +814,8 @@ function rawLineText(row: DemoRow): string {
 
 .v2c-json {
   margin: 0;
-  font-size: 11.8px;
-  line-height: 1.5;
+  font-size: 12px;
+  line-height: 1.55;
   color: var(--xl-text);
   overflow-x: auto;
 }
