@@ -2,7 +2,7 @@
 
 结构化日志与调用链核心。无第三方运行时依赖。Node.js 主入口使用 AsyncLocalStorage 传递 `traceId`；浏览器使用 `@xlogger/core/pure`，不加载 Node.js 内置模块。
 
-当前版本为 `1.0.0-beta.1`，采用 [MIT 许可证](LICENSE)。SDK 运行要求 Node.js 16+；仓库开发及完整回归使用 Node.js 20+。
+当前版本为 `1.0.0-beta.2`，采用 [MIT 许可证](LICENSE)。SDK 运行要求 Node.js 16+；仓库开发及完整回归使用 Node.js 20+。
 
 在桌面客户端离线打开 SDK 生成的 `.xlog` 和 `.xlogz` 日志，查看时间轴和调用链。[下载 XLogger Desktop](https://github.com/zhouzuchuan/xlogger/releases) · [XLogger 官方文档](https://github.com/zhouzuchuan/xlogger/blob/main/docs/README.md)
 

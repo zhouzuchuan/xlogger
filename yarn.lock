@@ -19,7 +19,7 @@ __metadata:
   resolution: "@xlogger/adapter-electron@workspace:packages/adapter-electron"
   dependencies:
     "@types/node": "npm:^20.11.0"
-    "@xlogger/core": "npm:1.0.0-beta.1"
+    "@xlogger/core": "npm:1.0.0-beta.2"
   languageName: unknown
   linkType: soft
 
@@ -27,11 +27,11 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@xlogger/adapter-react-native@workspace:packages/adapter-react-native"
   dependencies:
-    "@xlogger/core": "npm:1.0.0-beta.1"
+    "@xlogger/core": "npm:1.0.0-beta.2"
   languageName: unknown
   linkType: soft
 
-"@xlogger/core@npm:1.0.0-beta.1, @xlogger/core@workspace:packages/core":
+"@xlogger/core@npm:1.0.0-beta.2, @xlogger/core@workspace:packages/core":
   version: 0.0.0-use.local
   resolution: "@xlogger/core@workspace:packages/core"
   dependencies:

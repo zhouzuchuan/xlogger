@@ -2,7 +2,7 @@
 
 React Native 日志落盘适配层。复用 `@xlogger/core/pure` 的记录、缓冲和 schema 2 行格式，把日志写成按日分片的 `.xlog`。文件系统和 gzip 都由宿主注入，本包不依赖 `react-native`、`react-native-fs`、压缩库或 Node 内建模块。
 
-当前版本为 `1.0.0-beta.1`，与 `@xlogger/core` 对齐，采用 [MIT 许可证](LICENSE)。业务侧的 `event` / `reset`、路由上下文、脱敏规则和加密 ZIP 仍由应用自己包装。
+当前版本为 `1.0.0-beta.2`，与 `@xlogger/core` 对齐，采用 [MIT 许可证](LICENSE)。业务侧的 `event` / `reset`、路由上下文、脱敏规则和加密 ZIP 仍由应用自己包装。
 
 ## 接入
 

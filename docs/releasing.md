@@ -2,20 +2,20 @@
 
 ## 当前工作区版本与待发布范围
 
-当前工作区包含三个公开包，版本均保持在 `1.0.0-beta.1`（待合并 `main` 后发版前统一升至下一预发布版本如 `1.0.0-beta.2`）：
+当前工作区包含三个公开包，版本均已升级至 `1.0.0-beta.2`（预发布候选）：
 
 | 包 | 当前版本 | 职责 |
 | --- | --- | --- |
-| `@xlogger/core` | `1.0.0-beta.1` | Schema v2 记录模型、格式化/按版本解析、缓冲去重与 `traceId`（含 `/pure` 浏览器入口） |
-| `@xlogger/adapter-electron` | `1.0.0-beta.1` | Electron 主进程 hub、IPC、按日分片、gzip 清理与崩溃关联（精确依赖同版本 `@xlogger/core`） |
-| `@xlogger/adapter-react-native` | `1.0.0-beta.1` | React Native 注入式文件系统落盘、按日分片、配额清理与可选 gzip（精确依赖同版本 `@xlogger/core`） |
+| `@xlogger/core` | `1.0.0-beta.2` | Schema v2 记录模型、格式化/按版本解析、缓冲去重与 `traceId`（含 `/pure` 浏览器入口） |
+| `@xlogger/adapter-electron` | `1.0.0-beta.2` | Electron 主进程 hub、IPC、按日分片、gzip 清理与崩溃关联（精确依赖同版本 `@xlogger/core`） |
+| `@xlogger/adapter-react-native` | `1.0.0-beta.2` | React Native 注入式文件系统落盘、按日分片、配额清理与可选 gzip（精确依赖同版本 `@xlogger/core`） |
 
 三个发布包的 Node.js 运行要求均为 `>=16`；仓库开发、构建与完整回归使用 Node.js 20+ 与 Yarn 4。
 
 ## 已发布版本参考
 
 - `0.2.0`（2026-12-02）：`@xlogger/core` 与 `@xlogger/adapter-electron` 的旧版 `latest` 发布（包含 `.xlog` 默认后缀及默认关闭压缩变更，迁移方法见 [CHANGELOG](https://github.com/zhouzuchuan/xlogger/blob/main/CHANGELOG.md)）。
-- `1.0.0-beta.1`（2026-12-10）：`@xlogger/core` 与 `@xlogger/adapter-electron` 的 Schema v2 首个预发布版；`@xlogger/adapter-react-native` 将随三包统一发版（如 `1.0.0-beta.2`）一起发布。
+- `1.0.0-beta.1`（2026-12-10）：`@xlogger/core` 与 `@xlogger/adapter-electron` 的 Schema v2 首个预发布版；`@xlogger/adapter-react-native` 将随三包 `1.0.0-beta.2` 一起发布。
 
 | 包 | npm 页面 |
 | --- | --- |

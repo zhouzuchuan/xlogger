@@ -168,7 +168,7 @@ assert.equal(ADAPTER_XLOGZ, '.xlogz')
   const rnAdapter = loadAdapterModule(requireConsumer.resolve('@xlogger/adapter-react-native'))
   assert.equal(typeof rnAdapter.createReactNativeLoggerHub, 'function')
   const adapterCore = createRequire(requireConsumer.resolve('@xlogger/adapter-react-native')).resolve('@xlogger/core/package.json')
-  assert.equal(JSON.parse(fs.readFileSync(adapterCore, 'utf8')).version, '1.0.0-beta.1')
+  assert.equal(JSON.parse(fs.readFileSync(adapterCore, 'utf8')).version, '1.0.0-beta.2')
 
   const types = `
 import { createLogger, createTraceId, type LogEntry, type ParsedLogEntry, XLOG_COMPRESSED_EXT } from '@xlogger/core'

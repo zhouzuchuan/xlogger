@@ -2,7 +2,7 @@
 
 Electron 日志汇聚与落盘适配层。包含主进程 hub、preload / 子进程 IPC、按日及大小分片、gzip 清理和崩溃关联。依赖 @xlogger/core，不直接依赖 Electron，宿主注入所需对象。
 
-当前版本为 `1.0.0-beta.1`，采用 [MIT 许可证](LICENSE)。SDK 运行要求 Node.js 16+；仓库开发及完整回归使用 Node.js 20+。
+当前版本为 `1.0.0-beta.2`，采用 [MIT 许可证](LICENSE)。SDK 运行要求 Node.js 16+；仓库开发及完整回归使用 Node.js 20+。
 
 在桌面客户端离线打开 SDK 生成的 `.xlog` 和 `.xlogz` 日志，查看时间轴和调用链。[下载 XLogger Desktop](https://github.com/zhouzuchuan/xlogger/releases) · [XLogger 官方文档](https://github.com/zhouzuchuan/xlogger/blob/main/docs/README.md)
 

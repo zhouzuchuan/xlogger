@@ -1,16 +1,23 @@
 # Changelog
 
-## Unreleased
+## 1.0.0-beta.2（2026-12-31）
+
+三包统一准备 Schema v2 预发布版本，纳入 `@xlogger/adapter-react-native` 并完成工程、边界修复与文档/官网收口。
 
 ### 新增
 
-- 新增 `@xlogger/adapter-react-native`：复用 `@xlogger/core/pure`，由宿主注入异步文件接口与可选 gzip，支持按本地日期与 5 MiB 分片写入 Schema v2 `.xlog`、7 天保留、50 MiB 目录配额、`runMaintenance({ compressOld: true })` 安全归档 `.xlogz`，以及同日已归档分片续写保护。
+- 新增 `@xlogger/adapter-react-native`：复用 `@xlogger/core/pure`，由宿主注入异步文件接口与可选 gzip，支持按本地日期与 5 MiB 分片写入 Schema v2 `.xlog`、7 天保留、50 MiB 目录配额、`runMaintenance({ compressOld: true })` 安全归档 `.xlogz`。
+
+### 修复
+
+- 修复同日已归档分片续写边界：新 hub 写入或重启恢复时同时扫描 `.xlog` 与 `.xlogz` 最高编号，避免覆写或误删同日已归档分片。
+- 修复 React Native 批量落盘与归档边界：并发 `flush()` 保持失败批次顺序、半写入分片自动切分重试、删文件失败配额回计、非法参数前置拒绝及 gzip 临时产物头校验。
 
 ### 工程与文档
 
-- 调和 `xlogger-v2` 与 `main` 的 Yarn 4 工作区配置（保留 `.yarnrc.yml` `nodeLinker: node-modules`、移除根 `packageManager` 锁定、CI 覆盖全部三包及 Node 16/18 运行时兼容验证）。
-- 清理根包与三包元数据中的历史旧名残留，统一仓库地址至 `zhouzuchuan/xlogger`。
-- 全面对齐 `README.md` 与 `docs/` 至 Schema v2，补齐 React Native 接入、三包发布顺序及 XLogger Desktop Preview 2 核心能力说明。
+- 完成 Yarn 4 工作区迁移（保留 `.yarnrc.yml` `nodeLinker: node-modules`、移除根 `packageManager` 锁定、CI 覆盖全部三包及 Node 16/18 运行时兼容验证）。
+- 清理根包与三包元数据及工程脚本中的历史 `loglens` 残留，统一仓库地址至 `zhouzuchuan/xlogger`。
+- 全面对齐 `README.md`、`docs/` 与 VitePress 官网至 Schema v2，补齐 React Native 接入、三包发布顺序及 XLogger Desktop Preview 2 核心能力说明。
 
 ## 1.0.0-beta.1（2026-12-10）
 
